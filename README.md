@@ -28,10 +28,11 @@ effects anchored to your hands, mouth and eyes.
 ## Highlights
 
 - **Custom dataset + model.** A 14-class MLP (TensorFlow.js) over both hands' 3-D landmarks from MediaPipe Holistic,
-  trained on my own recorded samples plus a public image dataset converted to landmarks. Geometric rules separate the
-  look-alike seals (Tiger / Ram / Dragon / Serpent).
-- **From noisy frames to intent.** A 45-frame confirmation window, multi-seal sequences with timeouts, an
-  anti-cross-seed cooldown, and a two-step "ready/armed → gesture" activation so jutsu never fire by accident.
+  trained on 3,206 samples I recorded of my own hands. Geometric rules separate the look-alike seals
+  (Tiger / Ram / Dragon / Serpent).
+- **From noisy frames to intent.** A seal counts after one second of holding, measured in time so it feels the same at
+  10 fps and 60 fps. Tracking flicker is tolerated, holding too long is harmless, and a two-step "ready/armed → gesture"
+  activation keeps jutsu from firing by accident.
 - **Effects anchored to the body.** Looping video sprites blended over the camera at the palm (Rasengan, Chidori) or
   the mouth (Fireball), procedural Sharingan eyes on face landmarks, and Shadow Clones built from a live selfie-
   segmentation cutout of you.
@@ -39,8 +40,9 @@ effects anchored to your hands, mouth and eyes.
   model → a clear on-screen message and a retry. On a slow laptop it drops from 1080p to 720p by itself (only between
   jutsu). Animations run at the same speed at any frame rate.
 - **Every gesture has a keyboard fallback** that goes through the same code path, so a demo never depends on one seal.
-- **Tested.** 13 browser test pages (235 passing assertions, run in CI on every push) for the engine, state machine, gesture rules, camera health,
-  recorder and trainer data split, plus headless end-to-end runs of Rasengan, Chidori and Fireball with a simulated camera.
+- **Tested.** Browser test pages for the engine, seal timing, state machine, gesture rules, camera health, recorder and
+  trainer data split, the shipped model checked on separately recorded seals, and end-to-end casts of every jutsu with
+  a simulated camera. All of it runs in CI on every push.
 
 ## Jutsu
 
@@ -78,7 +80,7 @@ flowchart LR
   HOL --> CLS[detector.js<br/>TF.js MLP, 14 classes]
   CLS --> REF[sign-refinement.js<br/>geometry for look-alikes]
   HOL --> GES[gesture-classifier.js<br/>fists, palms, mouth]
-  REF --> ENG[jutsu-engine.js<br/>confirm window + sequences]
+  REF --> ENG[jutsu-engine.js<br/>hold timing + sequences]
   ENG --> ST[app-state.js<br/>mode state machine]
   GES --> ST
   GES --> CAR[character-select.js]
@@ -89,24 +91,25 @@ flowchart LR
 ```
 
 Each frame: Holistic returns hand, face and pose landmarks → each hand is wrist-centred and scale-normalised into a
-126-value vector → the MLP predicts a seal → geometric rules correct the confusable quartet → the engine confirms a
-seal only after it dominates a 45-frame window at ≥ 0.90 confidence → the state machine (IDLE, CAROUSEL, SEQUENCE,
+126-value vector → the MLP predicts a seal → geometric rules settle the look-alikes → the engine counts a seal once it
+has been held for a second at ≥ 0.90 confidence → the state machine (IDLE, CAROUSEL, SEQUENCE,
 per-jutsu READY/ARMED, JUTSU_*, RELEASING) decides what may happen next → effects and HUD render on two stacked canvases, scaled by the
 real camera resolution. All tunables live in `app/modules/config.js`.
 
 ## Training story
 
-- **Data.** I recorded live samples of all 14 classes with the in-browser trainer (`/trainer/`), then converted a
-  public "Naruto hand sign" image dataset into landmarks offline (`landmark-collector/`, Python + MediaPipe) and kept
-  it only because it improved accuracy on my live hold-out. A second dataset was rejected (tight crops gave noisy
-  landmarks); a third had corrupt labels.
+- **Data.** I recorded 3,206 live samples of all 14 classes with the in-browser trainer (`/trainer/`). Every one is of my
+  own hands.
 - **Model.** Dense 128 → 64 → 32 → 14 with BatchNorm and dropout, trained in the browser or with an exported Keras
   copy that writes TF.js weights directly.
 - **Honest evaluation.** Consecutive webcam frames are nearly identical, so a random train/validation split measures
-  memorisation. The trainer now validates on the last 15% of each sign's recordings and augments training rows only.
-- **Hard cases.** Tiger, Ram, Dragon and Serpent differ by a few millimetres of finger overlap. A small geometric
-  layer (relative fingertip heights, pinky curl) corrects them when the network is unsure; three of its test fixtures
-  are deliberately left failing until more live data is recorded, rather than tuning thresholds to pass.
+  memorisation. The trainer validates on the last 15% of each sign's recordings and augments training rows only. A
+  harder check trains on my first recordings and tests on 1,227 later ones: 93.7% correct (mean of 5 runs), counting
+  Tiger and Ram as one seal because geometry splits those. Weakest: Dragon 77%, None 81%.
+- **Hard cases.** Tiger and Ram are the same hand shape with one hand higher, and the network cannot see that: each hand
+  is centred on its own wrist first. So hand height always decides between them, and if neither index finger points up
+  it is neither. The shipped model plus these rules reads all 20 separately recorded Tiger, Ram, Serpent and Dragon
+  samples correctly (5 each, my hands).
 
 | ID | Seal | ID | Seal | ID | Seal |
 |---|---|---|---|---|---|
@@ -146,28 +149,25 @@ python serve.py &
 node tools/run-tests.mjs
 ```
 
-It also loads the app with a simulated camera and fails on any console error or missing file. The three
-deliberately failing sign-refinement fixtures (T4, T5, T7) are listed as known failures; anything else failing, or
-one of those starting to pass, fails the run.
+It also loads the app with a simulated camera and fails on any console error or missing file.
+`node tools/run-e2e.mjs` then casts every jutsu in the real app, including Fireball at 6 fps.
 
 ## Project layout
 
 ```
 app/            real-time app: app.js (main loop), modules/ (one concern each), tests/ (browser test pages)
 trainer/        in-browser data collection + training (dataset.js holds the split/augment/import logic)
-landmark-collector/   offline image → landmark conversion, evaluation and Keras export (Python + a browser collector)
+landmark-collector/   raw-landmark recorder for look-alike seals, evaluation and Keras export (browser + Python)
 models/         trained model + recorded samples
 assets/         seal images, character cards, smoke sprites, effect clips, sounds
-tools/          headless test runner used by CI
+tools/          headless test runners used by CI
 serve.py        dev server (threaded, keep-alive, no-cache)
 ```
 
 ## Status
 
-- **Verified:** all 13 test pages (235 passing, 3 known failures) and the app loading cleanly with a simulated camera,
-  headless in CI; Rasengan, Chidori and Fireball cast and released end-to-end headlessly with keyboard-injected
-  seals, plus camera-loss, blocked-camera, offline and low-fps recovery; live webcam use on my own Windows laptop
-  (Chrome).
+- **Verified:** all test pages and end-to-end casts of Shadow Clone, Rasengan, Chidori and Fireball, headless in CI with
+  keyboard-injected seals, plus camera-loss, blocked-camera, offline and low-fps recovery.
 - **Not verified:** other people's hands at scale, Safari and Firefox, mobile browsers.
 
 ## Limitations

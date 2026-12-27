@@ -27,3 +27,5 @@ jobs:
           for i in $(seq 1 30); do curl -sf http://localhost:8765/app/ > /dev/null && break; sleep 1; done
       - name: Run browser test pages + app smoke test
         run: node tools/run-tests.mjs
+      - name: Cast every jutsu end to end
+        run: node tools/run-e2e.mjs
