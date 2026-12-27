@@ -14,7 +14,14 @@
 <h1>JutsuEngine Tests — gating, sequences, cooldown, freeze</h1>
 <pre id="out">Running...</pre>
 <script type="module">
-import JutsuEngine from '../modules/jutsu-engine.js';
+import RealEngine from '../modules/jutsu-engine.js';
+
+// Fake clock: every update() is one 30 fps frame.
+let clock = 1000;
+performance.now = () => clock;
+class JutsuEngine extends RealEngine {
+  update(...a) { clock += 1000 / 30; return super.update(...a); }
+}
 
 const out = [];
 let passed = 0, failed = 0;
@@ -103,7 +110,7 @@ function feed(e, classId, n = 45) { for (let i = 0; i < n; i++) e.update(classId
   e.registerSequence('chidori',  [1, 3, 8]);
   confirmSeq(e, 5);
   feed(e, 1);                            // wrong sign → cooldown active
-  for (let i = 0; i < 5; i++) e.update(13, 0);  // None window clears cooldown
+  for (let i = 0; i < 8; i++) e.update(13, 0);  // hands apart ≥ 200 ms: re-armed, cooldown cleared
   confirmSeq(e, 1);                      // now chidori may start
   assert('F: chidori starts after None clears cooldown', e.getSequenceState().jutsuName, 'chidori');
 }

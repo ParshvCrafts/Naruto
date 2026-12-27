@@ -6,14 +6,17 @@
 // so all downstream state transitions are exercised identically.
 //
 // Keys (wired in app.js):
-//   1..9,0,-,=  inject seal classId 0..11 for INJECT_FRAMES at conf 0.99
+//   1..9,0,-,=  hold seal classId 0..11 for INJECT_MS at conf 0.99 (presses queue up)
 //   k           inject KageBunshin (12)
 //   g           simulate left release sign (release clones / arm rasengan in S15)
 //   p           toggle simulated right open palm (chidori/rasengan activate, S15/16)
 //   m           toggle simulated mouth-open (fireball, S17)
 
-const INJECT_FRAMES  = 50;   // frames a seal injection persists (> 45-window * 0.70 confirm)
-const RELEASE_FRAMES = 15;   // frames the simulated release sign holds (> RELEASE.HOLD_THRESHOLD)
+import { ENGINE, RASENGAN } from './config.js';
+
+const INJECT_MS   = ENGINE.HOLD_MS + 300;          // long enough to count at any frame rate
+const RELEASE_MS  = RASENGAN.ARM_HOLD_MS + 150;    // long enough to arm Rasengan or release clones
+const QUEUE_MAX   = 6;                             // longest sequence: type it as fast as you like
 
 // Keyboard key → seal classId (0..11). '0' = 9 (Bird), '-' = 10 (Dog), '=' = 11 (Boar).
 export const SEAL_KEYMAP = Object.freeze({
@@ -23,9 +26,9 @@ export const SEAL_KEYMAP = Object.freeze({
 
 export default class DebugInput {
   constructor() {
-    this._signClass    = -1;   // classId currently being injected, or -1
-    this._signFrames   = 0;    // frames remaining for sign injection
-    this._releaseFrames = 0;   // frames remaining for simulated release sign
+    this._queue        = [];   // seals waiting to be held, in order
+    this._sealUntil    = 0;    // end of the current seal's hold (0 = not started)
+    this._releaseUntil = 0;    // end of the simulated release sign
     this._rightPalm    = false;// toggled right-open-palm sim
     this._rightPalmUsed = false;// 'p' pressed at least once (keyboard-only session)
     this._mouthOpen    = false;// toggled mouth-open sim (S17)
@@ -33,11 +36,11 @@ export default class DebugInput {
 
   // ─── Setters (called from keydown) ───────────────────────────────────────────
 
-  /** Inject a seal classId for INJECT_FRAMES frames at high confidence. */
-  injectSign(classId) { this._signClass = classId; this._signFrames = INJECT_FRAMES; }
+  /** Queue a seal to be held for INJECT_MS at high confidence. */
+  injectSign(classId) { if (this._queue.length < QUEUE_MAX) this._queue.push(classId); }
 
-  /** Simulate the left release sign for RELEASE_FRAMES frames (one 'g' press). */
-  pulseReleaseSign() { this._releaseFrames = RELEASE_FRAMES; }
+  /** Simulate the left release sign for RELEASE_MS (one 'g' press). */
+  pulseReleaseSign() { this._releaseUntil = performance.now() + RELEASE_MS; }
 
   toggleRightPalm() { this._rightPalmUsed = true; this._rightPalm = !this._rightPalm; return this._rightPalm; }
   toggleMouthOpen() { this._mouthOpen = !this._mouthOpen; return this._mouthOpen; }
@@ -45,21 +48,21 @@ export default class DebugInput {
   // ─── Per-frame consumption (called from app.js onResults) ────────────────────
 
   /**
-   * Consume one frame of a pending seal injection.
+   * The seal being injected this frame, if any.
    * @returns {{classId:number, confidence:number}|null} override, or null if none active
    */
   consumeSignOverride() {
-    if (this._signFrames > 0) {
-      this._signFrames--;
-      return { classId: this._signClass, confidence: 0.99 };
-    }
-    return null;
+    if (!this._queue.length) return null;
+    const now = performance.now();
+    if (!this._sealUntil) this._sealUntil = now + INJECT_MS;
+    const classId = this._queue[0];
+    if (now >= this._sealUntil) { this._queue.shift(); this._sealUntil = 0; }
+    return { classId, confidence: 0.99 };
   }
 
-  /** True while a simulated release sign is active; consumes one frame. */
+  /** True while a simulated release sign is active. */
   consumeReleaseSign() {
-    if (this._releaseFrames > 0) { this._releaseFrames--; return true; }
-    return false;
+    return performance.now() < this._releaseUntil;
   }
 
   isRightPalmSim() { return this._rightPalm; }
@@ -69,7 +72,7 @@ export default class DebugInput {
 
   /** Clear all simulated inputs (e.g. on jutsu reset). */
   clear() {
-    this._signClass = -1; this._signFrames = 0; this._releaseFrames = 0;
+    this._queue = []; this._sealUntil = 0; this._releaseUntil = 0;
     this._rightPalm = false; this._mouthOpen = false;
   }
 }

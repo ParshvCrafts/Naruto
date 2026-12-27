@@ -3,6 +3,7 @@ import { log } from './log.js';
 import { RASENGAN, CHIDORI, FIREBALL, SHARINGAN, CHAKRA_DEFAULT, AUDIO } from './config.js';
 import { normGain } from './audio-norm.js';
 import { frameK } from './anim.js';
+import { withRetry } from './retry.js';
 
 /**
  * VideoFX — a looping video sprite composited with `screen` blend at a hand anchor.
@@ -74,7 +75,12 @@ export class VideoFX {
   }
 
   forceStop() { this._active = false; this._releasing = false; try { this._vid.pause(); } catch {} }
-  isActive() { return this._active; }
+  isActive() {
+    // The fade normally ends inside draw(). If nothing was drawn (no anchor yet, camera
+    // lost) it must still end, or the app would wait in RELEASING forever.
+    if (this._releasing && performance.now() - this._releaseStart > this._cfg.RELEASE_MS + 500) this.forceStop();
+    return this._active;
+  }
   isReleasing() { return this._releasing; }
 
   setAnchor(nx, ny) {
@@ -376,9 +382,11 @@ export default class Effects {
     const soundFiles = ['activation', 'clone_pop', 'kage_bunshin_no_jutsu', 'sharingan'];
     if (this._audioCtx) await Promise.all(soundFiles.map(async name => {
       try {
-        const res = await fetch(`${assetsBase}/sounds/${name}.mp3`);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const buf = await res.arrayBuffer();
+        const buf = await withRetry(async () => {
+          const res = await fetch(`${assetsBase}/sounds/${name}.mp3`);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.arrayBuffer();
+        });
         this._sounds[name] = await this._audioCtx.decodeAudioData(buf);
         this._norm[name] = normGain(this._sounds[name].getChannelData(0), AUDIO);
       } catch (e) {
@@ -888,7 +896,7 @@ export default class Effects {
   _playSound(name, volume = 1.0) {
     const buf = this._sounds[name];
     if (!buf || !this._audioCtx) return;
-    if (this._audioCtx.state === 'suspended') this._audioCtx.resume();
+    this.resumeAudio();
     const src  = this._audioCtx.createBufferSource();
     const gain = this._audioCtx.createGain();
     gain.gain.value = volume * (this._norm[name] ?? 1);
@@ -904,7 +912,7 @@ export default class Effects {
     const buf1 = this._sounds[name1];
     const buf2 = this._sounds[name2];
     if (!buf1 || !this._audioCtx) return;
-    if (this._audioCtx.state === 'suspended') this._audioCtx.resume();
+    this.resumeAudio();
 
     // If name2 is unavailable, play name1 alone and exit
     if (!buf2) { this._playSound(name1, vol1); return; }

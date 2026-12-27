@@ -90,6 +90,7 @@ export class SpeechListener {
 
   /** Stop listening. Call when Shadow Clone ends. */
   stop() {
+    if (!this._listening && !this._recognition) return;   // called every idle frame
     this._listening = false;
     this._heard     = false;
     if (this._recognition) {
@@ -136,7 +137,7 @@ export class SpeechListener {
 
     // Auto-restart after each session ends (browser caps single sessions at ~60s)
     rec.onend = () => {
-      if (this._listening) {
+      if (this._listening && this._recognition === rec) {
         setTimeout(() => this._startRecognition(), 150);
       }
     };
@@ -153,14 +154,13 @@ export class SpeechListener {
       if (e.error !== 'no-speech' && e.error !== 'aborted') {
         console.warn('[speech] error:', e.error);
       }
-      if (this._listening) {
-        setTimeout(() => this._startRecognition(), 500);
-      }
+      // The browser fires 'end' after every error, and onend restarts: restarting here too
+      // would leave two recognisers running.
     };
 
     try {
-      rec.start();
       this._recognition = rec;
+      rec.start();
     } catch (e) {
       console.warn('[speech] start() threw:', e.message);
       if (this._listening) {

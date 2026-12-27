@@ -15,8 +15,11 @@ export const CHAKRA_DEFAULT = '#00BFFF';
 
 // ─── Jutsu engine ─────────────────────────────────────────────────────────────
 export const ENGINE = Object.freeze({
-  WINDOW_SIZE:        45,     // sliding confirmation window (frames)
-  CONFIRM_THRESHOLD:  0.70,   // fraction of window that must agree to confirm a sign
+  HOLD_MS:            1000,   // hold a seal this long for it to count (same at any frame rate)
+  HOLD_DRAIN:         2,      // a non-matching frame drains the hold this many times faster
+  HOLD_MIN_FRAMES:    4,      // and at least this many matching frames, however slow the camera
+  REARM_MS:           200,    // hands must leave a counted seal this long before it can count again
+  MAX_FRAME_GAP_MS:   500,    // a longer gap between frames is a stall, not holding time
   CONF_MIN:           0.90,   // minimum per-frame confidence to accept a prediction
   SEQ_TIMEOUT_MS:     5000,   // ms before an incomplete sequence resets
   SEQ_COOLDOWN_MS:    1200,   // anti-cross-seed: no NEW sequence may start within this of a reset
@@ -34,12 +37,19 @@ export const SEQUENCES = Object.freeze({
 
 // ─── Sign refinement (geometric disambiguation, {2,4,5,7}) ────────────────────
 export const REFINE = Object.freeze({
-  CONF_PASSTHROUGH:    0.97,  // skip gate above this confidence (trust MLP)
-  TIGER_SYM_THRESHOLD: 0.025, // |L[8].y - R[8].y| < this → Tiger
-  RAM_ASYM_THRESHOLD:  0.07,  // L[8].y - R[8].y < -this → Ram
+  CONF_PASSTHROUGH:    0.97,  // Serpent/Dragon rules: skip above this confidence (trust the network)
+  // Tiger/Ram: the network cannot see how high one hand is relative to the other, which is the
+  // only difference between them, so geometry always decides. How much higher the left index
+  // fingertip is, in hand lengths: Tiger -0.04..0.04, Ram 0.44..0.59 (10 recordings, 2026-04-18).
+  RAM_LIFT:            0.25,  // left fingertip higher than the right by more than this → Ram, else Tiger
   DRAGON_PINKY_DEEP:   0.10,  // L[20].y > L[17].y + this → Dragon
   SERPENT_PINKY_MAX:   0.05,  // L[20].y < L[17].y + this → Serpent pinky guard
-  TIGER_EXTEND_MIN:    0.12,  // R[8].y must be this far above R[5].y to confirm Tiger
+});
+
+// Landmark x/z are fractions of the image WIDTH and y of its HEIGHT, so the same hand has a
+// different shape in a 16:9 picture than in a 4:3 one. All training data was recorded at 4:3.
+export const MODEL = Object.freeze({
+  TRAIN_ASPECT: 4 / 3,
 });
 
 // ─── Character carousel ────────────────────────────────────────────────────────
@@ -79,8 +89,8 @@ export const GESTURE = Object.freeze({
 export const MOUTH = Object.freeze({
   OPEN_MAR:          0.40,  // MAR above this = mouth open
   CLOSE_MAR:         0.25,  // MAR below this = mouth closed (gap = hysteresis band)
-  OPEN_FRAMES:       5,     // consecutive open frames in FIREBALL_READY → activate (~167ms)
-  CLOSE_FRAMES:      15,    // consecutive closed frames while active → release (~500ms)
+  OPEN_MS:           170,   // mouth open this long in FIREBALL_READY → activate
+  CLOSE_MS:          500,   // mouth closed this long while active → release
   MAX_MS:            6000,  // hard cap on a single breath (safety auto-release)
   READY_TIMEOUT_MS:  10000, // FIREBALL_READY expires to IDLE if the mouth never opens
 });
@@ -89,7 +99,7 @@ export const MOUTH = Object.freeze({
 export const RELEASE = Object.freeze({
   EXTEND_MARGIN:  0.05,  // index+middle above MCP
   CURL_MARGIN:    0.02,  // ring+pinky below MCP
-  HOLD_THRESHOLD: 10,    // consecutive frames of sign to release shadow clone (~333ms @30fps)
+  HOLD_MS:        330,   // hold the sign this long to release the shadow clones
   // B5: Release is a one-handed pose. If the RIGHT hand is present AND its wrist is
   // within this normalized distance of the LEFT wrist, the hands are "joined" — that's
   // a forming two-handed seal (Tiger/Ram), NOT Release. 20-sample data: Tiger inter-wrist
@@ -101,11 +111,11 @@ export const RELEASE = Object.freeze({
 // ─── Rasengan (Naruto) ────────────────────────────────────────────────────────
 // Generic VideoFX tunables live here too (Chidori reuses the class in S16).
 export const RASENGAN = Object.freeze({
-  ARM_HOLD_FRAMES:  15,    // left release-sign frames held to ARM (IDLE + naruto)
+  ARM_HOLD_MS:      500,   // left release sign held this long to ARM (IDLE + naruto)
   ARMED_TIMEOUT_MS: 4000,  // ARMED expires to IDLE without a right open palm
-  PALM_OPEN_FRAMES: 5,     // consecutive right-open-palm frames to activate (hysteresis)
-  PALM_CLOSE_FRAMES: 8,    // consecutive right-closed frames to release
-  LOST_FRAMES:      45,    // right hand tracking lost this long while active → auto-release
+  PALM_OPEN_MS:     170,   // right palm open this long to activate
+  PALM_CLOSE_MS:    270,   // right palm closed this long to release
+  LOST_MS:          1500,  // right hand tracking lost this long while active → auto-release
   LOOP_POINT:       3.4,   // s — 0–3.4 spin-up intro, then seamless 3.4→end loop
   BASE_FRAC:        0.55,  // orb size = BASE_FRAC * canvas.height * scale
   SCALE_START:      0.8,
@@ -119,9 +129,9 @@ export const RASENGAN = Object.freeze({
 // Sequence-gated (Ox→Hare→Monkey → READY → right palm). Reuses the VideoFX class.
 export const CHIDORI = Object.freeze({
   READY_TIMEOUT_MS: 10000, // READY expires to IDLE if no right palm
-  PALM_OPEN_FRAMES: 5,
-  PALM_CLOSE_FRAMES: 8,
-  LOST_FRAMES:      45,    // right hand tracking lost this long while active → auto-release
+  PALM_OPEN_MS:     170,
+  PALM_CLOSE_MS:    270,
+  LOST_MS:          1500,  // right hand tracking lost this long while active → auto-release
   LOOP_POINT:       0,     // whole clip loops
   BASE_FRAC:        0.60,
   SCALE_START:      0.8,
@@ -273,6 +283,6 @@ export const HUD = Object.freeze({
 
 // Frozen aggregate for convenient default import.
 const config = Object.freeze({
-  CHAKRA, CHAKRA_DEFAULT, ENGINE, SEQUENCES, REFINE, CAROUSEL, GESTURE, RELEASE, CAMERA, HUD, PERF, AUDIO, RECORD, HINTS, CHIP, DEMO,
+  CHAKRA, CHAKRA_DEFAULT, ENGINE, SEQUENCES, REFINE, MODEL, CAROUSEL, GESTURE, RELEASE, CAMERA, HUD, PERF, AUDIO, RECORD, HINTS, CHIP, DEMO,
 });
 export default config;

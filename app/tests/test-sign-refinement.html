@@ -59,67 +59,52 @@ function lmks(overrides = {}) {
   assert('T3: null landmarks pass through', res.classId, 5);
 }
 
-// T4: Serpent detection
-// Tips (lmk 8,12,16,20) at y=0.80 (low on screen), MCPs (lmk 5,9,13,17) at y=0.20 (high).
-// avgTipY=0.80 > avgMcpY=0.20 → isSerpentDir=true on both hands → class 5
-{
-  const serpent = lmks({
-    5:{y:0.20}, 9:{y:0.20}, 13:{y:0.20}, 17:{y:0.20},   // MCPs high
-    8:{y:0.80}, 12:{y:0.80}, 16:{y:0.80}, 20:{y:0.80},  // tips low
-  });
-  const res = r.refine(2, 0.80, serpent, serpent);  // MLP says Tiger
-  assert('T4: Serpent (tips below MCPs) → class 5', res.classId, 5);
+// ─── Real recordings (landmark-collector/, 5 per seal, un-mirrored camera landmarks) ───
+const recordings = (await (await fetch('../../landmark-collector/landmarks_2026-04-18.json')).json()).samples;
+const ASPECT = 4 / 3;
+const ID = { tiger: 2, dragon: 4, serpent: 5, ram: 7 };
+const hands = s => [s.right_hand.landmarks, s.left_hand.landmarks];
+const probs = o => { const p = new Array(14).fill(0); Object.entries(o).forEach(([k, v]) => { p[k] = v; }); return p; };
+
+// T4: whatever the network guesses inside the look-alike group, every recording is
+// put right while the network is unsure.
+for (const [name, id] of Object.entries(ID)) {
+  for (const guess of [2, 4, 5, 7]) {
+    // Serpent/Dragon rules must fire for their own shapes; Tiger and Ram are told apart
+    // once the network has said "one of those two".
+    if ((name === 'tiger' || name === 'ram') && (guess === 4 || guess === 5)) continue;
+    const ok = recordings[name].filter(s => r.refine(guess, 0.80, ...hands(s), null, ASPECT).classId === id).length;
+    assert(`T4: ${name} recordings, network guessed ${guess}`, ok, 5);
+  }
 }
 
-// T5: Dragon detection
-// lmk 9 (palm proxy) at (0.5, 0.5). Tips within 0.02 of palm center → compact.
-// MCPs slightly below tips (y=0.55) so NOT serpent: avgTipY(0.52) < avgMcpY(0.5375).
+// T5: Tiger and Ram are decided by geometry even when the network is certain.
+// (The shipped rule trusted the network at ≥ 0.97 and lost 3 of 5 Tigers.)
 {
-  const dragon = lmks({
-    9:{x:0.5,y:0.5},                                       // palm center
-    5:{x:0.5,y:0.55}, 13:{x:0.5,y:0.55}, 17:{x:0.5,y:0.55}, // MCPs
-    8:{x:0.5,y:0.52}, 12:{x:0.5,y:0.52},                  // tips near palm
-    16:{x:0.5,y:0.52}, 20:{x:0.5,y:0.52},
-  });
-  // avgTipY = 0.52, avgMcpY = avg(0.55,0.5,0.55,0.55)=0.5375 → 0.52 > 0.5375? NO → not serpent
-  // maxDist from palm(0.5,0.5) to tip(0.5,0.52) = 0.02 < 0.18 → dragon
-  const res = r.refine(2, 0.80, dragon, dragon);  // MLP says Tiger
-  assert('T5: Dragon (compact hands) → class 4', res.classId, 4);
+  const tigers = recordings.tiger.filter(s => r.refine(7, 0.999, ...hands(s), null, ASPECT).classId === 2).length;
+  const rams   = recordings.ram.filter(s => r.refine(2, 0.999, ...hands(s), null, ASPECT).classId === 7).length;
+  assert('T5: confident "Ram" on a Tiger is corrected', tigers, 5);
+  assert('T5: confident "Tiger" on a Ram is corrected', rams, 5);
 }
 
-// T6: Tiger detection
-// Tips at y=0.20 (above MCPs at y=0.70) → NOT serpent. Tips far from palm → NOT dragon.
-// R[8].y=0.20, L[8].y=0.21 → diff=0.01 < 0.04 → Tiger.
+// T6: a network torn between the two is still sure it is one of them.
 {
-  const R = lmks({
-    5:{y:0.70}, 9:{y:0.70}, 13:{y:0.70}, 17:{y:0.70},
-    8:{x:0.5,y:0.20}, 12:{y:0.20}, 16:{y:0.20}, 20:{y:0.20},
-  });
-  const L = lmks({
-    5:{y:0.70}, 9:{y:0.70}, 13:{y:0.70}, 17:{y:0.70},
-    8:{x:0.5,y:0.21}, 12:{y:0.20}, 16:{y:0.20}, 20:{y:0.20},
-  });
-  const res = r.refine(7, 0.80, R, L);  // MLP says Ram
-  assert('T6: Tiger (symmetric index heights) → class 2', res.classId, 2);
+  const res = r.refine(7, 0.55, ...hands(recordings.tiger[0]), probs({ 7: 0.55, 2: 0.43 }), ASPECT);
+  assert('T6: Tiger', res.classId, 2);
+  assert('T6: confidence is the pair total', Math.round(res.confidence * 100), 98);
 }
 
-// T7: Ram detection
-// Same as Tiger setup but L[8].y=0.40 → diff = 0.40-0.20 = 0.20 > 0.06 → Ram.
+// T7: distance to the camera does not change the answer (hands at 40% size).
 {
-  const R = lmks({
-    5:{y:0.70}, 9:{y:0.70}, 13:{y:0.70}, 17:{y:0.70},
-    8:{x:0.5,y:0.20}, 12:{y:0.20}, 16:{y:0.20}, 20:{y:0.20},
-  });
-  const L = lmks({
-    5:{y:0.70}, 9:{y:0.70}, 13:{y:0.70}, 17:{y:0.70},
-    8:{x:0.5,y:0.40}, 12:{y:0.20}, 16:{y:0.20}, 20:{y:0.20},
-  });
-  // avgTipY = avg(0.40,0.20,0.20,0.20) = 0.25, avgMcpY = avg(0.70,0.70,0.70,0.70) = 0.70
-  // not serpent (0.25 < 0.70), not dragon (tips far from palm)
-  // indexDiff = 0.40 - 0.20 = 0.20 > 0.06 → Ram
-  const res = r.refine(2, 0.80, R, L);  // MLP says Tiger
-  assert('T7: Ram (left index lower) → class 7', res.classId, 7);
+  const small = h => h.map(p => ({ x: 0.5 + (p.x - 0.5) * 0.4, y: 0.5 + (p.y - 0.5) * 0.4, z: p.z * 0.4 }));
+  const ok = [...recordings.tiger.map(s => [s, 2]), ...recordings.ram.map(s => [s, 7])]
+    .filter(([s, id]) => r.refine(2, 0.80, ...hands(s).map(small), null, ASPECT).classId === id).length;
+  assert('T7: Tiger and Ram from far away', ok, 10);
 }
+
+// T8: a confident Serpent or Dragon is left alone; one missing hand passes through.
+assert('T8: confident Dragon untouched', r.refine(4, 0.99, ...hands(recordings.serpent[0])).classId, 4);
+assert('T8: one hand missing', r.refine(7, 0.80, hands(recordings.tiger[0])[0], null).classId, 7);
 
 // ─── Summary ─────────────────────────────────────────────────────────────
 out.push(`\n─────\n${passed} passed, ${failed} failed`);

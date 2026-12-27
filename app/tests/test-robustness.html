@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Robustness Tests</title>
+  <style>
+    body { font-family: monospace; padding: 20px; background: #111; color: #eee; }
+    .pass { color: #4caf50; }
+    .fail { color: #f44336; font-weight: bold; }
+  </style>
+</head>
+<body>
+<h1>Robustness — hold timers, retries, camera shape, typed seals, stuck fades</h1>
+<pre id="out">Running...</pre>
+<script type="module">
+import HoldTimer from '../modules/hold-timer.js';
+import { withRetry } from '../modules/retry.js';
+import Detector from '../modules/detector.js';
+import DebugInput from '../modules/debug-input.js';
+import JutsuEngine from '../modules/jutsu-engine.js';
+import { VideoFX } from '../modules/effects.js';
+import { SpeechListener } from '../modules/release-detector.js';
+import { RASENGAN, SEQUENCES } from '../modules/config.js';
+
+const out = [];
+let passed = 0, failed = 0;
+function assert(desc, actual, expected) {
+  const ok = actual === expected;
+  ok ? passed++ : failed++;
+  out.push(`<span class="${ok ? 'pass' : 'fail'}">${ok ? '✓' : '✗'} ${desc}</span>` +
+    (ok ? '' : `\n  got: ${actual}, expected: ${expected}`));
+}
+
+// A: a gesture takes the same time at any frame rate.
+for (const fps of [60, 30, 10]) {
+  const t = new HoldTimer(300); let ms = 0, now = 1000;
+  while (!t.step(true, now) && ms < 5000) { now += 1000 / fps; ms += 1000 / fps; }
+  assert(`A: 300 ms hold at ${fps} fps lands within a frame`, ms >= 299 && ms <= 300 + 1000 / fps, true);
+}
+{ const t = new HoldTimer(300); t.step(true, 0); t.step(true, 200); t.step(false, 250);
+  assert('A: letting go restarts it', t.step(true, 400) || t.step(true, 600), false); }
+{ const t = new HoldTimer(300, 3); t.step(true, 0);
+  assert('A: two frames far apart are not a hold', t.step(true, 5000), false); }
+
+// B: retry with backoff; permanent errors fail at once.
+{
+  const waits = [], sleep = async ms => { waits.push(ms); };
+  let n = 0;
+  const v = await withRetry(async () => { if (++n < 3) throw new Error('network'); return 'ok'; }, { sleep, backoffMs: 100 });
+  assert('B: succeeds on the third try', v + n, 'ok3');
+  assert('B: waits double', waits.join(), '100,200');
+  n = 0; let err = '';
+  await withRetry(async () => { n++; throw new Error('HTTP 404'); }, { sleep }).catch(e => { err = e.message; });
+  assert('B: 404 is not retried', `${err} ${n}`, 'HTTP 404 1');
+  n = 0; err = '';
+  await withRetry(async () => { n++; throw new Error('HTTP 503'); }, { sleep, attempts: 4 }).catch(e => { err = e.message; });
+  assert('B: gives up with the real error', `${err} ${n}`, 'HTTP 503 4');
+}
+
+// C: the same hand gives the same numbers from a 4:3 and a 16:9 camera.
+{
+  const d = new Detector();
+  const px = Array.from({ length: 21 }, (_, i) => ({ x: 300 + 13 * i, y: 200 + 7 * ((i * 5) % 11), z: -3 * i }));
+  const seen = (w, h) => px.map(p => ({ x: p.x / w, y: p.y / h, z: p.z / w }));   // MediaPipe's units
+  const a = d.normalize(seen(640, 480), 640 / 480), b = d.normalize(seen(1920, 1080), 1920 / 1080);
+  assert('C: identical input to the network', Math.max(...a.map((v, i) => Math.abs(v - b[i]))) < 1e-5, true);
+  const raw = d.normalize(seen(1920, 1080));
+  assert('C: and it differs without the correction', Math.max(...a.map((v, i) => Math.abs(v - raw[i]))) > 0.05, true);
+  d.model = { predict() { throw new Error('should not run'); } };
+  assert('C: no hands in view means no seal', d.predict(null, null).classId, 13);
+}
+
+// D: seals typed quickly are all cast, in order, at any frame rate.
+for (const fps of [30, 8]) {
+  const real = performance.now; let clock = 50_000; performance.now = () => clock;
+  const dbg = new DebugInput(), e = new JutsuEngine();
+  e.setCharacter('sasuke'); e.registerSequence('fireball', SEQUENCES.fireball, { mode: 'ready' });
+  SEQUENCES.fireball.forEach(c => dbg.injectSign(c));
+  for (let i = 0; i < fps * 12 && !e.getReady(); i++) {
+    clock += 1000 / fps; const s = dbg.consumeSignOverride(); e.update(s?.classId ?? 13, s?.confidence ?? 0);
+  }
+  assert(`D: Fireball typed in one go at ${fps} fps`, e.getReady(), 'fireball');
+  performance.now = real;
+}
+
+// E: a released effect that never got drawn still ends (the app would wait forever).
+{
+  const real = performance.now; let clock = 50_000; performance.now = () => clock;
+  const fx = new VideoFX('data:video/mp4;base64,', RASENGAN); fx._failed = false;
+  fx.activate(); fx.release();
+  assert('E: fading', fx.isActive(), true);
+  clock += RASENGAN.RELEASE_MS + 600;
+  assert('E: ends without a draw call', fx.isActive(), false);
+  performance.now = real;
+}
+
+// F: a speech error followed by 'end' leaves exactly one recogniser running.
+{
+  let running = 0; const made = [];
+  window.SpeechRecognition = window.webkitSpeechRecognition = class {
+    constructor() { made.push(this); }
+    start() { running++; } abort() { running--; }
+  };
+  const sl = new SpeechListener(); sl.start();
+  running--; made[0].onerror({ error: 'network' }); made[0].onend();
+  await new Promise(r => setTimeout(r, 800));
+  assert('F: one recogniser after an error', running, 1);
+  sl.stop(); assert('F: none after stop', running, 0);
+}
+
+out.push(`\n─────\n${passed} passed, ${failed} failed`);
+document.getElementById('out').innerHTML = out.join('\n');
+</script>
+</body>
+</html>

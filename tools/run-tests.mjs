@@ -6,15 +6,13 @@
 //
 // Opens every app/tests/test-*.html page, reads its "N passed, M failed" line, then loads
 // /app/ with a fake camera and checks the model loads with no console errors.
-// KNOWN_FAIL lists fixtures that are failing on purpose (see README "Training story"):
-// they are reported but don't fail the run. Any other failure, or a known failure that
-// starts passing (so the list can be trimmed), exits 1.
+// Any failure exits 1.
 import { chromium } from 'playwright';
 import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = process.env.BASE_URL || 'http://localhost:8765';
-const KNOWN_FAIL = { 'test-sign-refinement.html': ['T4', 'T5', 'T7'] };
+const PARALLEL = 4;   // pages are independent; more than this only adds load
 const testsDir = fileURLToPath(new URL('../app/tests/', import.meta.url));
 
 const browser = await chromium.launch({
@@ -24,7 +22,7 @@ const browser = await chromium.launch({
 const problems = [];
 let total = 0;
 
-for (const file of readdirSync(testsDir).filter(f => /^test-.*\.html$/.test(f)).sort()) {
+async function runPage(file) {
   const page = await browser.newPage();
   page.on('pageerror', e => problems.push(`${file}: pageerror ${e.message}`));
   await page.goto(`${ROOT}/app/tests/${file}`);
@@ -36,17 +34,16 @@ for (const file of readdirSync(testsDir).filter(f => /^test-.*\.html$/.test(f)).
     problems.push(`${file}: no result within 60 s`);
   }
   const m = text.match(/(\d+) passed, (\d+) failed/);
-  const failed = text.split('\n').filter(l => l.includes('✗')).map(l => l.trim());
-  const known = KNOWN_FAIL[file] || [];
-  const unexpected = failed.filter(l => !known.some(id => l.startsWith(`✗ ${id}:`)));
-  const nowPassing = known.filter(id => !failed.some(l => l.startsWith(`✗ ${id}:`)));
   if (m) total += +m[1];
-  console.log(`${file}: ${m ? m[0] : 'NO RESULT'}${failed.length && !unexpected.length ? ' (known failures only)' : ''}`);
-  failed.forEach(l => console.log(`   ${l}`));
-  unexpected.forEach(l => problems.push(`${file}: ${l}`));
-  if (m) nowPassing.forEach(id => problems.push(`${file}: known failure ${id} now passes; remove it from KNOWN_FAIL`));
+  console.log(`${file}: ${m ? m[0] : 'NO RESULT'}`);
+  text.split('\n').filter(l => l.includes('✗')).forEach(l => problems.push(`${file}: ${l.trim()}`));
   await page.close();
 }
+
+const queue = readdirSync(testsDir).filter(f => /^test-.*\.html$/.test(f)).sort();
+await Promise.all(Array.from({ length: PARALLEL }, async () => {
+  while (queue.length) await runPage(queue.shift());
+}));
 
 // App smoke test: fake camera, real model and CDN libraries.
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
@@ -74,4 +71,4 @@ if (problems.length) {
   problems.forEach(p => console.log(`  ${p}`));
   process.exit(1);
 }
-console.log('All good (known failures excluded).');
+console.log('All good.');

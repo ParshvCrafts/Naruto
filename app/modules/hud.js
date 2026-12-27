@@ -103,7 +103,7 @@ export default class HUD {
     });
   }
 
-  update(hudCanvas, classId, confidence, seqState, fps) {
+  update(hudCanvas, classId, confidence, seqState, fps, hold = null) {
     const ctx = hudCanvas.getContext('2d');
     const w = hudCanvas.width, h = hudCanvas.height;
     const S = h / REF_H;   // resolution-independent scale for every px metric
@@ -127,7 +127,7 @@ export default class HUD {
     ctx.restore();
 
     // Sequence panel (bottom)
-    this._drawSequencePanel(ctx, w, h, seqState, S);
+    this._drawSequencePanel(ctx, w, h, seqState, S, hold);
 
     // FPS counter (bottom-right)
     if (fps > 0 && !this._demo) this._drawFPS(ctx, w, h, fps, S);   // no fps counter in demo recordings
@@ -378,7 +378,7 @@ export default class HUD {
     ctx.restore();
   }
 
-  _drawSequencePanel(ctx, w, h, seqState, S) {
+  _drawSequencePanel(ctx, w, h, seqState, S, hold) {
     if (!seqState || !seqState.jutsuName) return;
     const cards  = [...(seqState.completed ?? []), ...(seqState.pending ?? [])];
     if (cards.length === 0) return;
@@ -423,6 +423,17 @@ export default class HUD {
         roundRect(ctx, cx + imgPad, panelY + imgPad, imgSize, imgSize, 4 * S);
         ctx.clip();
         ctx.drawImage(signImg, cx + imgPad, panelY + imgPad, imgSize, imgSize);
+        ctx.restore();
+      }
+
+      // Hold meter: the next seal's card fills up while it is being held
+      if (i === seqState.completed.length && hold?.classId === card && hold.ratio > 0) {
+        const fill = cardH * hold.ratio;
+        ctx.save();
+        roundRect(ctx, cx, panelY, cardW, cardH, 6 * S);
+        ctx.clip();
+        ctx.fillStyle = _hexA(this._chakraColor, 0.45);
+        ctx.fillRect(cx, panelY + cardH - fill, cardW, fill);
         ctx.restore();
       }
 

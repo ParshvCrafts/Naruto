@@ -15,6 +15,7 @@ import { log } from './modules/log.js';
 import AppState, { Mode } from './modules/app-state.js';
 import DebugInput, { SEAL_KEYMAP } from './modules/debug-input.js';
 import PalmReleaseTracker from './modules/palm-release.js';
+import HoldTimer from './modules/hold-timer.js';
 import CameraLoop from './modules/camera-loop.js';
 import StatusOverlay from './modules/status-overlay.js';
 import { FrameWatchdog, FpsFallback, describeCameraError } from './modules/camera-health.js';
@@ -172,27 +173,24 @@ async function init() {
   segmentation.setOptions({ modelSelection: 1 });
   let latestMask = null;
   let segPending = false;
-  let segErrored = false;
+  let segRetryAt = 0;      // after a failure, wait before trying again (doubles each time)
+  let segFailures = 0;
   segmentation.onResults(r => {
     latestMask = r.segmentationMask;
     segPending = false;
+    segFailures = 0;
   });
 
-  // Release sign hold counter — require sign for N consecutive frames to prevent false positives
-  let releaseHoldFrames = 0;
-  const RELEASE_HOLD_THRESHOLD = RELEASE.HOLD_THRESHOLD;  // config (~333ms at 30fps)
-
-  // Rasengan flow counters (S15)
-  let armHoldFrames   = 0;  // left release-sign frames while IDLE+naruto → arm
-  let palmOpenFrames  = 0;  // right open-palm frames while ARMED → activate
-  const rasenganRelease = new PalmReleaseTracker(RASENGAN);  // closed palm / hand lost → release
-  // Chidori flow counters (S16)
-  let chidoriOpenFrames  = 0;  // right open-palm frames while CHIDORI_READY → activate
-  const chidoriRelease = new PalmReleaseTracker(CHIDORI);
+  // How long each gesture has been held (time-based: same feel at any frame rate)
+  const releaseHold   = new HoldTimer(RELEASE.HOLD_MS);        // release sign → dismiss clones
+  const armHold       = new HoldTimer(RASENGAN.ARM_HOLD_MS);   // left release sign → arm Rasengan
+  const rasenganOpen  = new HoldTimer(RASENGAN.PALM_OPEN_MS);  // right palm while ARMED → activate
+  const chidoriOpen   = new HoldTimer(CHIDORI.PALM_OPEN_MS);   // right palm while READY → activate
+  const fireballOpen  = new HoldTimer(MOUTH.OPEN_MS);          // mouth open while READY → activate
+  const fireballClose = new HoldTimer(MOUTH.CLOSE_MS);         // mouth closed while active → release
+  const rasenganRelease = new PalmReleaseTracker(RASENGAN);    // closed palm / hand lost → release
+  const chidoriRelease  = new PalmReleaseTracker(CHIDORI);
   let rightHandSeenThisJutsu = false;  // a real right hand was tracked since activation
-  // Fireball flow counters (S17)
-  let fireballOpenFrames  = 0;  // mouth-open frames while FIREBALL_READY → activate
-  let fireballCloseFrames = 0;  // mouth-closed frames while fireball active → release
   let fireballStartedAt   = 0;  // activation timestamp (for the MAX_MS breath cap)
 
   // B7: single release path for ANY active jutsu — always the reverse-fade animation
@@ -244,7 +242,6 @@ async function init() {
   function onResults(results) {
     const _now = performance.now();
     watchdog.frame(_now);
-    sendErrors = 0;
     if (overlay.current === 'loading' || overlay.current === 'camera-lost' || overlay.current === 'tracking') {
       overlay.hide();
       if (modelMissing && !modelWarned) {
@@ -287,11 +284,11 @@ async function init() {
     // B11: guard against send() rejection so a segmentation failure doesn't wedge
     // segPending=true forever (which would freeze the person cutout silently).
     if (fx.needsSegmentation()) {
-      if (!segPending && !segErrored) {
+      if (!segPending && _now >= segRetryAt) {
         segPending = true;
         Promise.resolve(segmentation.send({ image: video })).catch(err => {
           segPending = false;
-          segErrored = true;  // stop hammering a broken segmenter; render falls back to no-mask
+          segRetryAt = performance.now() + Math.min(30000, 1000 * 2 ** segFailures++);  // no cutout meanwhile
           log.error('seg', `selfie segmentation failed: ${err?.message ?? err}`);
         });
       }
@@ -346,13 +343,10 @@ async function init() {
         classId = 14;
         confidence = 1.0;
       } else {
-        ({ classId, confidence } = detector.predict(
-          results.rightHandLandmarks, results.leftHandLandmarks
-        ));
-        ({ classId, confidence } = refinement.refine(
-          classId, confidence,
-          results.rightHandLandmarks, results.leftHandLandmarks
-        ));
+        const aspect = vw / vh;
+        const p = detector.predict(results.rightHandLandmarks, results.leftHandLandmarks, aspect);
+        ({ classId, confidence } = refinement.refine(p.classId, p.confidence,
+          results.rightHandLandmarks, results.leftHandLandmarks, p.probabilities, aspect));
       }
       engine.update(classId, confidence);
 
@@ -376,20 +370,12 @@ async function init() {
 
     // ── Shadow Clone Release check ─────────────────────────────────────────────────
     // Triggered only when Shadow Clone is the active jutsu.
-    // Requires release sign held for RELEASE_HOLD_THRESHOLD consecutive frames (~333ms).
+    // Requires release sign held for RELEASE.HOLD_MS.
     // No voice required — sign hold is sufficient to prevent accidental dismissal.
     if (engine.getActiveJutsu() === 'shadowClone') {
-      if (releaseSignActive) {
-        releaseHoldFrames++;
-        if (releaseHoldFrames >= RELEASE_HOLD_THRESHOLD) {
-          releaseHoldFrames = 0;
-          releaseActiveJutsu();  // same fade path as the 'r' key (B7)
-        }
-      } else {
-        releaseHoldFrames = 0;
-      }
+      if (releaseHold.step(releaseSignActive, _now)) releaseActiveJutsu();  // same fade as the 'r' key (B7)
     } else {
-      releaseHoldFrames = 0;
+      releaseHold.reset();
       // Clean up speech listener if jutsu ended by other means
       if (!engine.isActive() && SPEECH_ENABLED && speechListener.isSupported) {
         speechListener.stop();
@@ -409,20 +395,16 @@ async function init() {
 
     // Arm: IDLE + Naruto + left release sign held (no clone active). State machine
     // guarantees carousel/sequence/jutsu modes can't arm (armRasengan only from IDLE).
-    if (state.is(Mode.IDLE) && selectedCharacter === 'naruto' &&
-        releaseSignActive && engine.getActiveJutsu() !== 'shadowClone') {
-      if (++armHoldFrames >= RASENGAN.ARM_HOLD_FRAMES) { state.armRasengan(); armHoldFrames = 0; log.info('app', 'RASENGAN ARMED'); }
-    } else {
-      armHoldFrames = 0;
-    }
+    const arming = state.is(Mode.IDLE) && selectedCharacter === 'naruto' &&
+      releaseSignActive && engine.getActiveJutsu() !== 'shadowClone';
+    if (armHold.step(arming, _now)) { state.armRasengan(); log.info('app', 'RASENGAN ARMED'); }
 
     // Armed → activate on a sustained right open palm, or expire after the timeout.
     if (state.is(Mode.RASENGAN_ARMED)) {
       if (state.armedElapsed() > RASENGAN.ARMED_TIMEOUT_MS) {
-        state.disarm(); palmOpenFrames = 0; log.info('app', 'rasengan disarmed (timeout)');
+        state.disarm(); rasenganOpen.reset(); log.info('app', 'rasengan disarmed (timeout)');
       } else if (rightPalmOpen) {
-        if (++palmOpenFrames >= RASENGAN.PALM_OPEN_FRAMES) {
-          palmOpenFrames = 0;
+        if (rasenganOpen.step(true, _now)) {
           if (fx.rasenganActivate()) {
             state.activateRasengan();
             rasenganRelease.reset(); rightHandSeenThisJutsu = false;
@@ -433,14 +415,14 @@ async function init() {
           }
         }
       } else {
-        palmOpenFrames = 0;
+        rasenganOpen.reset();
       }
     } else {
-      palmOpenFrames = 0;
+      rasenganOpen.reset();
     }
 
     // Active → follow the right palm; release when the fist closes or the hand is gone
-    // for LOST_FRAMES (a brief tracking dropout keeps the orb alive at its last anchor).
+    // for LOST_MS (a brief tracking dropout keeps the orb alive at its last anchor).
     if (state.is(Mode.JUTSU_RASENGAN)) {
       const rl = results.rightHandLandmarks;
       if (rl && rl.length >= 21) {
@@ -448,7 +430,7 @@ async function init() {
       } else if (debug.isRightPalmSim()) {
         fx.setRasenganAnchor(0.5, 0.5);   // keyboard-only demo: orb at frame center
       }
-      if (rasenganRelease.step(rightPresent, rightPalmOpen)) {
+      if (rasenganRelease.step(rightPresent, rightPalmOpen, _now)) {
         releaseActiveJutsu();   // → RELEASING + fx.rasenganRelease() shrink-fade
       }
     } else {
@@ -458,10 +440,9 @@ async function init() {
     // ── Chidori flow (Sasuke, S16) — READY after the seal sequence, then right palm ──
     if (state.is(Mode.CHIDORI_READY)) {
       if (state.readyElapsed() > CHIDORI.READY_TIMEOUT_MS) {
-        state.expireReady(); chidoriOpenFrames = 0; log.info('app', 'chidori READY expired');
+        state.expireReady(); chidoriOpen.reset(); log.info('app', 'chidori READY expired');
       } else if (rightPalmOpen) {
-        if (++chidoriOpenFrames >= CHIDORI.PALM_OPEN_FRAMES) {
-          chidoriOpenFrames = 0;
+        if (chidoriOpen.step(true, _now)) {
           if (fx.chidoriActivate()) {
             state.activateChidori();
             chidoriRelease.reset(); rightHandSeenThisJutsu = false;
@@ -472,10 +453,10 @@ async function init() {
           }
         }
       } else {
-        chidoriOpenFrames = 0;
+        chidoriOpen.reset();
       }
     } else {
-      chidoriOpenFrames = 0;
+      chidoriOpen.reset();
     }
 
     if (state.is(Mode.JUTSU_CHIDORI)) {
@@ -485,7 +466,7 @@ async function init() {
       } else if (debug.isRightPalmSim()) {
         fx.setChidoriAnchor(0.5, 0.5);
       }
-      if (chidoriRelease.step(rightPresent, rightPalmOpen)) releaseActiveJutsu();
+      if (chidoriRelease.step(rightPresent, rightPalmOpen, _now)) releaseActiveJutsu();
     } else {
       chidoriRelease.reset();
     }
@@ -499,13 +480,12 @@ async function init() {
 
     if (state.is(Mode.FIREBALL_READY)) {
       if (state.readyElapsed() > MOUTH.READY_TIMEOUT_MS) {
-        state.expireReady(); fireballOpenFrames = 0; log.info('app', 'fireball READY expired');
+        state.expireReady(); fireballOpen.reset(); log.info('app', 'fireball READY expired');
       } else if (mouthOpen) {
-        if (++fireballOpenFrames >= MOUTH.OPEN_FRAMES) {
-          fireballOpenFrames = 0;
+        if (fireballOpen.step(true, _now)) {
           if (fx.fireballActivate()) {
             state.activateFireball();
-            fireballCloseFrames = 0; fireballStartedAt = _now;
+            fireballClose.reset(); fireballStartedAt = _now;
             hud.showActivation('Fireball');
             log.info('app', 'FIREBALL active');
           } else {
@@ -513,10 +493,10 @@ async function init() {
           }
         }
       } else {
-        fireballOpenFrames = 0;
+        fireballOpen.reset();
       }
     } else {
-      fireballOpenFrames = 0;
+      fireballOpen.reset();
     }
 
     if (state.is(Mode.JUTSU_FIREBALL)) {
@@ -527,14 +507,9 @@ async function init() {
         fx.setFireballAnchor(0.5, 0.4);   // keyboard-only demo: flame at upper-center
       }
       const capped = _now - fireballStartedAt > MOUTH.MAX_MS;
-      if (!capped && !mouthClosed) {
-        fireballCloseFrames = 0;
-      } else if (capped || ++fireballCloseFrames >= MOUTH.CLOSE_FRAMES) {
-        fireballCloseFrames = 0;
-        releaseActiveJutsu();          // → RELEASING + fx.fireballRelease() fade
-      }
+      if (fireballClose.step(mouthClosed, _now) || capped) releaseActiveJutsu();  // → RELEASING + fade
     } else {
-      fireballCloseFrames = 0;
+      fireballClose.reset();
     }
 
     // ── Jutsu-active state sync ───────────────────────────────────────────────────
@@ -567,11 +542,13 @@ async function init() {
     fx.setFace(results.faceLandmarks);
     fx.setSharingan(selectedCharacter === 'sasuke');
     fx.render(video, latestMask, { canvas, jutsuActive: engine.isActive() });
-    hud.update(hudCanvas, classId, confidence, engine.getSequenceState(), _fps);
+    hud.update(hudCanvas, classId, confidence, engine.getSequenceState(), _fps, engine.getHoldProgress());
     cs.render(hudCanvas.getContext('2d'), canvas.width, canvas.height);
+    sendErrors = 0;   // only a frame that got all the way through counts as healthy
   }
 
   // Start MediaPipe Holistic
+  // MediaPipe may swallow or rethrow errors from its callback, so catch our own here.
   const holistic = new Holistic({
     locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/holistic@0.5.1675471629/${f}`
   });
@@ -581,7 +558,7 @@ async function init() {
     minDetectionConfidence: 0.5,
     minTrackingConfidence: 0.5
   });
-  holistic.onResults(onResults);
+  holistic.onResults(r => { try { onResults(r); } catch (err) { frameFailed('frame', err); } });
 
   // Test/debug hook — only under ?debug=1. Lets headless tests read live state.
   if (log.debugEnabled) {
@@ -639,7 +616,7 @@ async function init() {
     hud.setDemoMode(active);
     updateHudInset();
     btnDemo.textContent = active ? '▶ Exit Demo [D]' : '⬜ Demo [D]';
-    console.log(`[app] demo mode ${active ? 'ON' : 'OFF'}`);
+    log.info('app', `demo mode ${active ? 'ON' : 'OFF'}`);
   }
   btnDemo.addEventListener('click', toggleDemoMode);
 
@@ -725,12 +702,19 @@ async function init() {
       try {
         await holistic.send({ image: video });
       } catch (err) {
-        // A failing frame must not kill the loop; persistent failure gets an overlay.
-        log.throttled('holistic', 2000, `tracking failed: ${err?.message ?? err}`);
-        if (++sendErrors === CAMERA.SEND_ERRORS_MAX) showTrackingError();
+        frameFailed('tracking', err);
       }
     },
   });
+
+  /** One bad frame must not kill the loop; many in a row get an overlay and a log entry. */
+  function frameFailed(what, err) {
+    log.throttled(`fail-${what}`, 2000, `${what} failed: ${err?.message ?? err}`);
+    if (++sendErrors === CAMERA.SEND_ERRORS_MAX) {
+      log.error('app', `${what} failed ${sendErrors} times in a row: ${err?.stack ?? err}`);
+      showTrackingError();
+    }
+  }
 
   function showTrackingError() {
     overlay.show({ id: 'tracking', tone: 'error', title: 'Hand tracking stopped working',

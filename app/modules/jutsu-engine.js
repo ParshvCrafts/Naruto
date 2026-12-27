@@ -1,23 +1,28 @@
 // jutsu-engine.js — Sign confirmation + jutsu activation
 import { ENGINE } from './config.js';
+import { log } from './log.js';
 
 export default class JutsuEngine {
   constructor() {
-    this._window      = new Array(ENGINE.WINDOW_SIZE).fill(ENGINE.NONE_CLASS);  // sliding window, init to None
-    this._windowIdx   = 0;
+    // Hold meter: how long the current candidate seal has been held (ms, leaky).
+    this._holdClass   = ENGINE.NONE_CLASS;
+    this._heldMs      = 0;
+    this._holdFrames  = 0;
+    this._lastFrameAt = 0;
+    // A seal that has just been counted is ignored until the hands leave it.
+    this._spentClass  = null;
+    this._awayMs      = 0;
     this._handlers    = {};                       // jutsuName → callback
     this._active      = false;
     this._activeTimer = null;
     this._SHADOW_CLONE_CLASS = ENGINE.SHADOW_CLONE_CLASS;
     this._NONE_CLASS         = ENGINE.NONE_CLASS;
-    this._CONFIRM_THRESHOLD  = ENGINE.CONFIRM_THRESHOLD;
     this._CONF_MIN           = ENGINE.CONF_MIN;  // minimum per-frame confidence to accept a prediction
 
     // Sequence jutsu support
     this._sequences     = {};     // jutsuName → { sequence: int[], timeoutMs: number }
     this._seqBuffer     = [];     // confirmed signs so far in active sequence
     this._seqLastTime   = 0;      // timestamp of last confirmed sign
-    this._seqTimeout    = ENGINE.SEQ_TIMEOUT_MS;  // ms before incomplete sequence resets
     this._seqActive     = null;   // jutsuName currently in progress
     this._seqCooldownUntil = 0;   // anti-cross-seed: no NEW sequence may start before this (B6/§A)
     this._frozenAt      = 0;      // >0 while sequence-timeout clock is paused (carousel open)
@@ -44,7 +49,7 @@ export default class JutsuEngine {
     const o = typeof opts === 'number' ? { timeoutMs: opts } : opts;
     this._sequences[jutsuName] = {
       sequence,
-      timeoutMs: o.timeoutMs ?? 5000,
+      timeoutMs: o.timeoutMs ?? ENGINE.SEQ_TIMEOUT_MS,
       mode:      o.mode ?? 'activate',
     };
   }
@@ -54,22 +59,76 @@ export default class JutsuEngine {
     this._character = character;
   }
 
+  /**
+   * Feed one frame. Holding is measured in time, not frames, so a seal takes equally long
+   * on a 60 fps desktop and a 10 fps laptop. The meter is leaky: an unreadable or different
+   * frame drains it HOLD_DRAIN times faster than a matching one fills it. Brief tracking
+   * flicker therefore costs a moment, while a signal that is right less than
+   * HOLD_DRAIN / (1 + HOLD_DRAIN) of the time never confirms.
+   */
   update(classId, confidence) {
     if (this._active) return;
-    if (classId === this._NONE_CLASS || confidence < this._CONF_MIN) {
-      this._window.fill(this._NONE_CLASS);  // reset on None/low confidence
-      // A confirmed None window clears the anti-cross-seed cooldown (§A).
-      if (!this._seqActive) this._seqCooldownUntil = 0;
-      return;
-    }
-    this._window[this._windowIdx] = classId;
-    this._windowIdx = (this._windowIdx + 1) % this._window.length;
+    const now = performance.now();
+    const gap = this._lastFrameAt ? now - this._lastFrameAt : 0;
+    this._lastFrameAt = now;
+    const stalled = gap > ENGINE.MAX_FRAME_GAP_MS;   // hidden tab or camera stall: not holding time
+    const dt = stalled ? 0 : gap;
+    if (stalled) this._clearHold();
 
-    const count = this._window.filter(c => c === classId).length;
-    const ratio = count / this._window.length;
-    if (ratio >= this._CONFIRM_THRESHOLD) {
-      this._checkActivation(classId);
+    const seal = classId === this._NONE_CLASS || !(confidence >= this._CONF_MIN) ? null : classId;
+
+    // Re-arm a counted seal once the hands have left it for a moment.
+    if (this._spentClass !== null) {
+      this._awayMs = seal === this._spentClass ? 0 : this._awayMs + dt;
+      if (this._awayMs >= ENGINE.REARM_MS) this._spentClass = null;
+      // Still holding the seal that just counted: the time limit starts when they let go.
+      else if (this._awayMs === 0 && this._seqActive) this._seqLastTime = now;
     }
+    const candidate = seal !== null && seal === this._spentClass ? null : seal;
+
+    if (candidate !== null && candidate === this._holdClass) {
+      this._heldMs += dt;
+      this._holdFrames++;
+    } else {
+      this._heldMs -= dt * ENGINE.HOLD_DRAIN;
+      if (this._heldMs <= 0) {
+        this._clearHold();
+        if (candidate !== null) { this._holdClass = candidate; this._holdFrames = 1; }
+        // Nothing held at all clears the anti-cross-seed cooldown (§A).
+        else if (seal === null && !this._seqActive) this._seqCooldownUntil = 0;
+      }
+    }
+
+    this._expireSequence(now);
+
+    if (this._heldMs >= ENGINE.HOLD_MS && this._holdFrames >= ENGINE.HOLD_MIN_FRAMES) {
+      const confirmed = this._holdClass;
+      this._clearHold();
+      this._spentClass = confirmed;
+      this._awayMs = 0;
+      this._checkActivation(confirmed);
+    }
+  }
+
+  _clearHold() {
+    this._holdClass  = this._NONE_CLASS;
+    this._heldMs     = 0;
+    this._holdFrames = 0;
+  }
+
+  /**
+   * Drop an abandoned sequence. Checked every frame: waiting for the next seal to notice
+   * the timeout kept the app in SEQUENCE mode (menu locked) for as long as nobody made one.
+   * The clock does not run out on someone already holding the correct next seal.
+   */
+  _expireSequence(now) {
+    if (!this._seqActive) return;
+    const def = this._sequences[this._seqActive];
+    if (now - this._seqLastTime <= def.timeoutMs) return;
+    if (this._holdClass === def.sequence[this._seqBuffer.length]) return;
+    log.info('engine', `sequence ${this._seqActive} timed out`);
+    this._seqBuffer = [];
+    this._seqActive = null;
   }
 
   _checkActivation(classId) {
@@ -84,15 +143,7 @@ export default class JutsuEngine {
     // Sequence jutsu — Sasuke only
     if (this._character !== 'sasuke') return;
 
-    // Sequence jutsu — check timeout first (use active sequence's timeout if set)
     const now = performance.now();
-    const activeTimeout = this._seqActive
-      ? (this._sequences[this._seqActive]?.timeoutMs ?? this._seqTimeout)
-      : this._seqTimeout;
-    if (now - this._seqLastTime > activeTimeout) {
-      this._seqBuffer = [];
-      this._seqActive = null;
-    }
     this._seqLastTime = now;
 
     // Anti-cross-seed (§A): while cooling down, no NEW sequence may start.
@@ -107,8 +158,7 @@ export default class JutsuEngine {
       if (classId === expected) {
         this._seqBuffer.push(classId);
         this._seqActive = name;
-        this._window.fill(this._NONE_CLASS);  // require fresh confirmation for next sign
-        console.log(`[engine] sequence ${name}: ${this._seqBuffer.length}/${def.sequence.length}`);
+        log.info('engine', `sequence ${name}: ${this._seqBuffer.length}/${def.sequence.length}`);
 
         if (this._seqBuffer.length === def.sequence.length) {
           this._seqBuffer = [];
@@ -117,7 +167,7 @@ export default class JutsuEngine {
             // Signal READY; the app gates final activation on a further gesture.
             this._ready   = name;
             this._readyAt = performance.now();
-            console.log(`[engine] READY: ${name}`);
+            log.info('engine', `READY: ${name}`);
           } else {
             this._activate(name);
           }
@@ -126,9 +176,12 @@ export default class JutsuEngine {
       }
     }
 
+    // The seal just made, seen again (hands dipped out of view for a moment): not a mistake.
+    if (this._seqActive && classId === this._seqBuffer[this._seqBuffer.length - 1]) return;
+
     // Wrong sign mid-sequence → reset + start anti-cross-seed cooldown (§A)
     if (this._seqActive) {
-      console.log('[engine] wrong sign — sequence reset');
+      log.info('engine', 'wrong sign — sequence reset');
       this._seqBuffer = [];
       this._seqActive = null;
       this._seqCooldownUntil = now + ENGINE.SEQ_COOLDOWN_MS;
@@ -139,8 +192,8 @@ export default class JutsuEngine {
     if (this._active) return;
     this._active     = true;
     this._activeJutsu = jutsuName;
-    this._window.fill(this._NONE_CLASS);
-    console.log(`[engine] ACTIVATE: ${jutsuName}`);
+    this._clearHold();
+    log.info('engine', `ACTIVATE: ${jutsuName}`);
     if (this._handlers[jutsuName]) this._handlers[jutsuName]();
     // Shadow Clone persists until manual Release gesture — no auto-reset.
     // All other jutsu auto-reset after 8s as a safety net.
@@ -185,9 +238,9 @@ export default class JutsuEngine {
     };
   }
 
-  getWindowFillRatio(classId) {
-    const count = this._window.filter(c => c === classId).length;
-    return count / this._window.length;
+  /** What is being held and how close it is to counting, for the HUD. */
+  getHoldProgress() {
+    return { classId: this._holdClass, ratio: Math.min(1, this._heldMs / ENGINE.HOLD_MS) };
   }
 
   reset() {
@@ -201,8 +254,10 @@ export default class JutsuEngine {
     this._frozenAt    = 0;
     this._ready       = null;
     this._readyAt     = 0;
-    this._window.fill(this._NONE_CLASS);
-    this._windowIdx = 0;
-    console.log('[engine] reset');
+    this._clearHold();
+    this._lastFrameAt = 0;
+    this._spentClass  = null;
+    this._awayMs      = 0;
+    log.info('engine', 'reset');
   }
 }
