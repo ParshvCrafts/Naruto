@@ -112,14 +112,13 @@ export const RELEASE = Object.freeze({
 });
 
 // ─── Rasengan (Naruto) ────────────────────────────────────────────────────────
-// Generic VideoFX tunables live here too (Chidori reuses the class in S16).
+// Size and motion of the effect (AnchoredFX in effects.js); the look itself is in fx-draw.js.
 export const RASENGAN = Object.freeze({
   ARM_HOLD_MS:      500,   // left release sign held this long to ARM (IDLE + naruto)
   ARMED_TIMEOUT_MS: 4000,  // ARMED expires to IDLE without a right open palm
   PALM_OPEN_MS:     170,   // right palm open this long to activate
   PALM_CLOSE_MS:    270,   // right palm closed this long to release
   LOST_MS:          1500,  // right hand tracking lost this long while active → auto-release
-  LOOP_POINT:       3.4,   // s — 0–3.4 spin-up intro, then seamless 3.4→end loop
   BASE_FRAC:        0.55,  // orb size = BASE_FRAC * canvas.height * scale
   SCALE_START:      0.8,
   SCALE_MAX:        2.5,
@@ -129,34 +128,24 @@ export const RASENGAN = Object.freeze({
 });
 
 // ─── Chidori (Sasuke) ─────────────────────────────────────────────────────────
-// Sequence-gated (Ox→Hare→Monkey → READY → right palm). Reuses the VideoFX class.
+// Sequence-gated (Ox→Hare→Monkey → READY → right palm). Same AnchoredFX class.
 export const CHIDORI = Object.freeze({
   READY_TIMEOUT_MS: 10000, // READY expires to IDLE if no right palm
   PALM_OPEN_MS:     170,
   PALM_CLOSE_MS:    270,
   LOST_MS:          1500,  // right hand tracking lost this long while active → auto-release
-  LOOP_POINT:       0,     // whole clip loops
   BASE_FRAC:        0.60,
   SCALE_START:      0.8,
   SCALE_MAX:        2.5,
   SCALE_RAMP:       0.015,
   ANCHOR_EMA:       0.4,
   RELEASE_MS:       400,
-  ARC_COUNT:        3,     // procedural lightning arcs from the palm
-  ARC_REGEN_FRAMES: 3,     // regenerate arc geometry every N frames
-  ARC_LEN_FRAC:     0.16,  // arc reach = this × orb size (was 0.7: arcs crossed the whole frame)
-  ARC_WIDTH:        1.6,   // px at 720p (× S)
-  ARC_BLUR:         7,     // glow px at 720p (× S)
-  ARC_ALPHA:        0.6,
-  ARC_SEGS:         7,
-  ARC_JITTER:       0.35,  // rad of angular wobble per segment
 });
 
-// ─── Fireball VideoFX (Sasuke, S17) ───────────────────────────────────────────
-// Directional flame breathed from the mouth. Unlike the round orbs, the sprite is
+// ─── Fireball effect (Sasuke, S17) ───────────────────────────────────────────
+// Directional flame breathed from the mouth. Unlike the round orbs, the jet is
 // anchored by its origin edge at the mouth and extends horizontally outward.
 export const FIREBALL = Object.freeze({
-  LOOP_POINT:   0,     // whole clip loops while the mouth stays open
   BASE_FRAC:    1.15,  // flame WIDTH = BASE_FRAC * canvas.height * scale (wide jet)
   SCALE_START:  0.45,
   SCALE_MAX:    1.6,
@@ -165,8 +154,6 @@ export const FIREBALL = Object.freeze({
   RELEASE_MS:   400,   // fade-out on mouth close / cap
   BURST_MS:     420,   // ignition front-burst full-frame flash duration
   BURST_ALPHA:  0.35,  // peak alpha of the ignition flash
-  ORIGIN_X:     0.96,  // emitter (narrow tip) position across the clip width, 0 = left edge
-  GLOW_COLOR:   '#ff7a1a', // D-03: fixed fire orange, never tinted by the chakra colour
   SHAKE:        true,  // ignition screen shake (owner decision 2026-11-08)
   SHAKE_PX:     6,     // peak offset at 720p (scaled by S)
   SHAKE_MS:     250,

@@ -102,10 +102,10 @@ async function init() {
     log.warn('app', `model not loaded: ${e?.message ?? e}`);
   }
 
-  // Preload smoke images + sounds + video sprites. A failed asset degrades one effect;
+  // Prepare the sounds. A failure here leaves the app silent;
   // it must never stop the app from booting.
   try {
-    await fx.preload('../assets');
+    await fx.preload();
   } catch (e) {
     log.error('app', `asset preload failed: ${e?.message ?? e}`);
   }
@@ -197,7 +197,7 @@ async function init() {
   // (never the hard-cut abortRelease). Used by both the release-sign hold and the 'r' key.
   function releaseActiveJutsu() {
     if (state.is(Mode.RELEASING)) return;
-    // Rasengan/Chidori are engine-independent — release their VideoFX (shrink+fade).
+    // Rasengan/Chidori are engine-independent — release their effect (shrink+fade).
     if (fx.isRasenganActive()) {
       state.beginRelease();
       fx.rasenganRelease();
@@ -515,7 +515,7 @@ async function init() {
     // ── Jutsu-active state sync ───────────────────────────────────────────────────
     // Shadow Clone is engine-driven → returns to IDLE when the engine resets.
     // Rasengan/Chidori/Fireball are NOT engine-driven (managed above / by their
-    // VideoFX); RELEASING clears to IDLE only once every jutsu fade has stopped.
+    // effect); RELEASING clears to IDLE only once every jutsu fade has stopped.
     if (state.is(Mode.JUTSU_SHADOW_CLONE)) {
       if (!engine.isActive()) state.toIdle();
     } else if ((state.is(Mode.JUTSU_RASENGAN) && !fx.isRasenganActive()) ||

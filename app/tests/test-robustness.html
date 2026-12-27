@@ -18,7 +18,7 @@ import { withRetry } from '../modules/retry.js';
 import Detector from '../modules/detector.js';
 import DebugInput from '../modules/debug-input.js';
 import JutsuEngine from '../modules/jutsu-engine.js';
-import { VideoFX } from '../modules/effects.js';
+import { AnchoredFX } from '../modules/effects.js';
 import { SpeechListener } from '../modules/release-detector.js';
 import { RASENGAN, SEQUENCES } from '../modules/config.js';
 
@@ -86,7 +86,7 @@ for (const fps of [30, 8]) {
 // E: a released effect that never got drawn still ends (the app would wait forever).
 {
   const real = performance.now; let clock = 50_000; performance.now = () => clock;
-  const fx = new VideoFX('data:video/mp4;base64,', RASENGAN); fx._failed = false;
+  const fx = new AnchoredFX(RASENGAN, () => {});
   fx.activate(); fx.release();
   assert('E: fading', fx.isActive(), true);
   clock += RASENGAN.RELEASE_MS + 600;

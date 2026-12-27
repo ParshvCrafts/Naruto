@@ -20,8 +20,8 @@ gesture also has a keyboard key (table below).
 simulated camera and keyboard-injected seals, so no hands in frame.</sub>
 
 **What it shows:** a custom-trained hand-sign classifier, a real-time computer-vision pipeline, a
-state machine that turns noisy per-frame predictions into deliberate actions, and canvas compositing of video
-effects anchored to your hands, mouth and eyes.
+state machine that turns noisy per-frame predictions into deliberate actions, and canvas effects
+anchored to your hands, mouth and eyes.
 
 ---
 
@@ -33,7 +33,7 @@ effects anchored to your hands, mouth and eyes.
 - **From noisy frames to intent.** A seal counts after one second of holding, measured in time so it feels the same at
   10 fps and 60 fps. Tracking flicker is tolerated, holding too long is harmless, and a two-step "ready/armed → gesture"
   activation keeps jutsu from firing by accident.
-- **Effects anchored to the body.** Looping video sprites blended over the camera at the palm (Rasengan, Chidori) or
+- **Effects anchored to the body.** Lightning, wind and fire drawn in code at the palm (Rasengan, Chidori) or
   the mouth (Fireball), procedural Sharingan eyes on face landmarks, and Shadow Clones built from a live selfie-
   segmentation cutout of you.
 - **Built to survive a live demo.** Camera unplugged → automatic reconnect. Camera blocked, offline CDN or missing
@@ -84,7 +84,7 @@ flowchart LR
   ENG --> ST[app-state.js<br/>mode state machine]
   GES --> ST
   GES --> CAR[character-select.js]
-  ST --> FX[effects.js<br/>clones, VideoFX, Sharingan]
+  ST --> FX[effects.js<br/>clones, lightning, fire, Sharingan]
   ST --> HUD[hud.js<br/>signs, sequence, splash]
   FX --> REC[recorder.js<br/>canvas + HUD + SFX → webm]
   HUD --> REC
@@ -180,6 +180,6 @@ serve.py        dev server (threaded, keep-alive, no-cache)
 
 - Code: MIT (see `LICENSE`). The open-palm distance test follows anime-ar-engine (MIT).
 - Libraries (CDN, pinned): MediaPipe Holistic, Selfie Segmentation and drawing utils (Apache-2.0), TensorFlow.js (Apache-2.0).
-- Effect clips: Chidori from FootageCrate, Fireball flames from Vecteezy, used under their free licences.
+- Effects and sounds: drawn and synthesised in code (`app/modules/fx-draw.js`, `sfx.js`), MIT like the rest.
 - Naruto, its characters, hand-seal imagery and names belong to Masashi Kishimoto / Shueisha / TV Tokyo; they are used
   here for a non-commercial, educational fan project.

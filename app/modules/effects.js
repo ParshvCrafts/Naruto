@@ -3,42 +3,26 @@ import { log } from './log.js';
 import { RASENGAN, CHIDORI, FIREBALL, SHARINGAN, CHAKRA_DEFAULT, AUDIO } from './config.js';
 import { normGain } from './audio-norm.js';
 import { frameK } from './anim.js';
-import { withRetry } from './retry.js';
+import { drawChidori, drawFire, drawPuff, drawRasengan, glow } from './fx-draw.js';
+import { SFX } from './sfx.js';
 
 /**
- * VideoFX — a looping video sprite composited with `screen` blend at a hand anchor.
- * Generic: Rasengan now, Chidori (S16) reuses it. Drawn INSIDE effects.js's mirrored
- * transform so a raw normalized landmark maps onto the mirrored hand naturally.
+ * AnchoredFX — an effect that follows a body point: grows in, tracks a smoothed anchor, and
+ * shrinks away on release. The picture itself comes from `paint` (fx-draw.js). Drawn inside
+ * the mirrored transform, so a raw normalized landmark lands on the mirrored hand.
  */
-export class VideoFX {
-  constructor(src, cfg) {
+export class AnchoredFX {
+  /** @param {object} cfg  RASENGAN | CHIDORI | FIREBALL
+   *  @param {(ctx, x:number, y:number, size:number, t:number) => void} paint  t = seconds active */
+  constructor(cfg, paint) {
     this._cfg = cfg;
-    this._vid = document.createElement('video');
-    this._vid.src = src;
-    this._vid.muted = true;
-    this._vid.playsInline = true;
-    this._vid.preload = 'auto';
-    // LOOP_POINT 0 = the whole clip loops: native looping is seamless. A clip with a
-    // spin-up intro (LOOP_POINT > 0) is looped manually in draw() just before its end;
-    // waiting for 'ended' (pause → seek → play) shows a visible hitch.
-    this._vid.loop = !(cfg.LOOP_POINT > 0);
+    this._paint = paint;
     this._active = false;
     this._releasing = false;
-    this._failed = false;
     this._scale = cfg.SCALE_START;
+    this._startedAt = 0;
     this._releaseStart = 0;
     this._ax = null; this._ay = null;   // EMA-smoothed anchor (normalized 0-1)
-    // Fallback if the clip still reaches its end (e.g. a stalled frame skipped the check).
-    this._vid.addEventListener('ended', () => {
-      if (!this._active) return;
-      try { this._vid.currentTime = cfg.LOOP_POINT; this._vid.play().catch(() => {}); } catch {}
-    });
-    // A clip that fails to load/decode must not leave an invisible "active" jutsu.
-    this._vid.addEventListener('error', () => {
-      this._failed = true;
-      this.forceStop();
-      log.warn('effects', `video sprite failed to load: ${src}`);
-    });
   }
 
   /** Growth steps since the previous draw (frame-rate independent, see anim.js). */
@@ -49,32 +33,24 @@ export class VideoFX {
     return k;
   }
 
-  /** @returns {boolean} false if the clip failed to load (jutsu cannot show). */
   activate() {
-    if (this._failed) return false;
     this._lastStep = 0;
     this._active = true;
     this._releasing = false;
     this._scale = this._cfg.SCALE_START;
     this._ax = this._ay = null;
-    try { this._vid.currentTime = 0; } catch {}
-    this._vid.play().catch(() => {});
+    this._startedAt = performance.now();
     return true;
   }
 
-  /** Manual loop for clips with an intro: jump back to LOOP_POINT just before the end. */
-  _keepLooping() {
-    const v = this._vid, lp = this._cfg.LOOP_POINT;
-    if (lp > 0 && v.duration && v.currentTime >= v.duration - 0.1) {
-      try { v.currentTime = lp; } catch {}
-    }
-  }
+  /** Seconds since activation. */
+  age() { return (performance.now() - this._startedAt) / 1000; }
 
   release() {
     if (this._active && !this._releasing) { this._releasing = true; this._releaseStart = performance.now(); }
   }
 
-  forceStop() { this._active = false; this._releasing = false; try { this._vid.pause(); } catch {} }
+  forceStop() { this._active = false; this._releasing = false; }
   isActive() {
     // The fade normally ends inside draw(). If nothing was drawn (no anchor yet, camera
     // lost) it must still end, or the app would wait in RELEASING forever.
@@ -101,7 +77,7 @@ export class VideoFX {
     return this._cfg.BASE_FRAC * h * this._scale * shrink;
   }
 
-  /** Draw the orb inside the already-mirrored ctx. Returns false when fully released. */
+  /** Draw inside the already-mirrored ctx. Returns false when fully released. */
   draw(ctx, w, h) {
     if (!this._active || this._ax == null) return false;
     let alpha = 1;
@@ -112,93 +88,8 @@ export class VideoFX {
     } else if (this._scale < this._cfg.SCALE_MAX) {
       this._scale = Math.min(this._cfg.SCALE_MAX, this._scale + this._cfg.SCALE_RAMP * this._stepK());
     }
-    const vid = this._vid;
-    if (!vid.videoWidth) return true;      // not decoded yet — keep alive
-    this._keepLooping();
-    const wpx = this.drawSize(h);
-    const hpx = wpx * (vid.videoHeight / vid.videoWidth);  // preserve source aspect (orb stays round)
-    const cx = this._ax * w, cy = this._ay * h;
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.globalCompositeOperation = 'screen';
-    ctx.drawImage(vid, cx - wpx / 2, cy - hpx / 2, wpx, hpx);
-    ctx.restore();
+    if (alpha > 0.02) this._paint(ctx, this._ax * w, this._ay * h, this.drawSize(h), this.age());
     return true;
-  }
-}
-
-/**
- * FireballFX — directional flame breathed from the mouth (S17). Extends VideoFX but
- * anchors the flame's ORIGIN edge at the mouth (rather than centering an orb) so the
- * jet extends horizontally outward, and adds a brief full-frame ignition burst.
- */
-export class FireballFX extends VideoFX {
-  constructor(src, cfg, burstSrc) {
-    super(src, cfg);
-    this._burst = null;
-    this._burstStart = 0;
-    if (burstSrc) {
-      const b = document.createElement('video');
-      b.src = burstSrc; b.muted = true; b.playsInline = true; b.preload = 'auto'; b.loop = false;
-      this._burst = b;
-    }
-  }
-
-  activate() {
-    if (!super.activate()) return false;
-    if (this._burst) {
-      this._burstStart = performance.now();
-      try { this._burst.currentTime = 0; this._burst.play().catch(() => {}); } catch {}
-    }
-    return true;
-  }
-
-  forceStop() {
-    super.forceStop();
-    try { this._burst?.pause(); } catch {}
-  }
-
-  /** Directional draw: flame core sits on the mouth anchor, jet extends horizontally. */
-  draw(ctx, w, h) {
-    if (!this._active || this._ax == null) return false;
-    let alpha = 1;
-    if (this._releasing) {
-      const p = (performance.now() - this._releaseStart) / this._cfg.RELEASE_MS;
-      if (p >= 1) { this.forceStop(); return false; }
-      alpha = 1 - p;
-    } else if (this._scale < this._cfg.SCALE_MAX) {
-      this._scale = Math.min(this._cfg.SCALE_MAX, this._scale + this._cfg.SCALE_RAMP * this._stepK());
-    }
-    const vid = this._vid;
-    if (!vid.videoWidth) return true;               // not decoded yet — keep alive
-    this._keepLooping();
-    const wpx = this.drawSize(h);
-    const hpx = wpx * (vid.videoHeight / vid.videoWidth);
-    const cx = this._ax * w, cy = this._ay * h;
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.globalCompositeOperation = 'screen';
-    // The clip's emitter is the narrow tip near its RIGHT edge (it stays fixed while the
-    // billows move); put that point on the mouth so the fire leaves the mouth and balloons
-    // outward. (Anchoring the left edge drew the breath backwards, with the clip's cut-off
-    // end on the face.)
-    ctx.drawImage(vid, cx - wpx * this._cfg.ORIGIN_X, cy - hpx / 2, wpx, hpx);
-    ctx.restore();
-    return true;
-  }
-
-  /** Full-frame ignition flash for the first BURST_MS after activation. */
-  drawBurst(ctx, w, h) {
-    if (!this._burst || !this._burst.videoWidth) return;
-    const t = performance.now() - this._burstStart;
-    if (t < 0 || t > this._cfg.BURST_MS) return;
-    const p = t / this._cfg.BURST_MS;                       // 0 → 1
-    const env = p < 0.15 ? p / 0.15 : 1 - (p - 0.15) / 0.85; // quick attack, slow fade
-    ctx.save();
-    ctx.globalAlpha = Math.max(0, this._cfg.BURST_ALPHA * env);
-    ctx.globalCompositeOperation = 'screen';
-    ctx.drawImage(this._burst, 0, 0, w, h);
-    ctx.restore();
   }
 }
 
@@ -250,10 +141,7 @@ export default class Effects {
       { xFrac:  1.031, y:  -5, scale: 0.76, delay: 3250 },
     ];
 
-    this._smokeVariants = ['smoke_1', 'smoke_2', 'smoke_3', 'smoke_small_1'];
     this._activeSmokes  = [];
-    this._smokeImages   = {};
-    this._imagesLoaded  = false;
 
     this._sounds   = {};
     this._norm     = {};     // name → loudness-normalising gain (measured at decode)
@@ -267,12 +155,11 @@ export default class Effects {
     this._releaseOnComplete    = null;
     this._maxDisappearDelay    = 0;
 
-    // Jutsu video sprites (S15/S16/S17) — created in preload()
-    this._rasengan = null;
-    this._chidori  = null;
-    this._fireball = null;
-    this._arcs     = [];   // procedural lightning polylines (chidori)
-    this._arcFrame = 0;
+    // Jutsu effects. Raw x runs right-to-left on the mirrored canvas, so a jet pointing at
+    // raw -x (angle π) leaves the mouth towards the viewer's right.
+    this._rasengan = new AnchoredFX(RASENGAN, (c, x, y, size, t) => drawRasengan(c, x, y, size, t));
+    this._chidori  = new AnchoredFX(CHIDORI,  (c, x, y, size, t) => drawChidori(c, x, y, size, t, { rgb: _rgb(this._chakraColor) }));
+    this._fireball = new AnchoredFX(FIREBALL, (c, x, y, size, t) => drawFire(c, x, y, size, t, { angle: Math.PI, age: t }));
     this._shakeStart = 0;  // Fireball ignition shake start (ms), 0 = none
 
     // Sharingan procedural eyes (S18)
@@ -305,63 +192,38 @@ export default class Effects {
            this._cloneStartTime !== null || this._activeSmokes.length > 0;
   }
 
-  // ── Rasengan (VideoFX) API ─────────────────────────────────────────────────
-  rasenganActivate()          { return !!this._rasengan?.activate(); }
-  rasenganRelease()           { this._rasengan?.release(); }
-  rasenganForceStop()         { this._rasengan?.forceStop(); }
-  setRasenganAnchor(nx, ny)   { this._rasengan?.setAnchor(nx, ny); }
-  isRasenganActive()          { return !!this._rasengan?.isActive(); }
+  // ── Rasengan API ─────────────────────────────────────────────────
+  rasenganActivate()          { return this._rasengan.activate(); }
+  rasenganRelease()           { this._rasengan.release(); }
+  rasenganForceStop()         { this._rasengan.forceStop(); }
+  setRasenganAnchor(nx, ny)   { this._rasengan.setAnchor(nx, ny); }
+  isRasenganActive()          { return this._rasengan.isActive(); }
 
-  // ── Chidori (VideoFX + lightning) API ───────────────────────────────────────
-  chidoriActivate()           { return !!this._chidori?.activate(); }
-  chidoriRelease()            { this._chidori?.release(); }
-  chidoriForceStop()          { this._chidori?.forceStop(); }
-  setChidoriAnchor(nx, ny)    { this._chidori?.setAnchor(nx, ny); }
-  isChidoriActive()           { return !!this._chidori?.isActive(); }
+  // ── Chidori API ───────────────────────────────────────
+  chidoriActivate()           { return this._chidori.activate(); }
+  chidoriRelease()            { this._chidori.release(); }
+  chidoriForceStop()          { this._chidori.forceStop(); }
+  setChidoriAnchor(nx, ny)    { this._chidori.setAnchor(nx, ny); }
+  isChidoriActive()           { return this._chidori.isActive(); }
 
-  // ── Fireball (FireballFX) API — mouth-anchored directional flame (S17) ────────
+  // ── Fireball API — mouth-anchored directional flame (S17) ────────
   fireballActivate() {
-    const ok = !!this._fireball?.activate();
+    const ok = this._fireball.activate();
     if (ok) this._shakeStart = performance.now();   // ignition shake (owner decision 2026-11-08)
     return ok;
   }
-  fireballRelease()           { this._fireball?.release(); }
-  fireballForceStop()         { this._fireball?.forceStop(); }
-  setFireballAnchor(nx, ny)   { this._fireball?.setAnchor(nx, ny); }
-  isFireballActive()          { return !!this._fireball?.isActive(); }
+  fireballRelease()           { this._fireball.release(); }
+  fireballForceStop()         { this._fireball.forceStop(); }
+  setFireballAnchor(nx, ny)   { this._fireball.setAnchor(nx, ny); }
+  isFireballActive()          { return this._fireball.isActive(); }
 
   init(canvas) {
     this._canvas = canvas;
     this._ctx    = canvas.getContext('2d');
   }
 
-  async preload(assetsBase = '../assets') {
-    // Video sprites first: they are the largest downloads and the first jutsu needs them.
-    this._rasengan = new VideoFX(`${assetsBase}/effects/rasengan.mp4`, RASENGAN);
-    this._chidori  = new VideoFX(`${assetsBase}/effects/chidori.mp4`,  CHIDORI);
-    this._fireball = new FireballFX(`${assetsBase}/effects/fireball.mp4`, FIREBALL,
-                                    `${assetsBase}/effects/fireball_burst.mp4`);
-
-    const imgPromises = [];
-    this._smokeVariants.forEach(variant => {
-      for (let f = 1; f <= 5; f++) {
-        const key = `${variant}/${f}`;
-        const img = new Image();
-        img.src   = `${assetsBase}/smoke/${variant}/${f}.png`;
-        // B12: surface broken assets instead of silently resolving as success.
-        imgPromises.push(new Promise(r => {
-          img.onload  = r;
-          img.onerror = () => { log.warn('effects', `smoke asset failed: ${key}`); r(); };
-        }));
-        this._smokeImages[key] = img;
-      }
-    });
-    await Promise.all(imgPromises);
-    this._imagesLoaded = true;
-    console.log('[effects] smoke images preloaded');
-
-    // Sound preloading. Audio is optional: if the AudioContext can't be created the app
-    // runs silent rather than failing to boot.
+  /** Prepare the sounds. Audio is optional: without it the app runs silent rather than failing. */
+  async preload() {
     try {
       this._audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     } catch (e) {
@@ -378,23 +240,14 @@ export default class Effects {
       this._master.connect(comp);
       comp.connect(this._audioCtx.destination);
     }
-    // B10: 'ambient' dropped — it was loaded but never played.
-    const soundFiles = ['activation', 'clone_pop', 'kage_bunshin_no_jutsu', 'sharingan'];
-    if (this._audioCtx) await Promise.all(soundFiles.map(async name => {
-      try {
-        const buf = await withRetry(async () => {
-          const res = await fetch(`${assetsBase}/sounds/${name}.mp3`);
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          return res.arrayBuffer();
-        });
-        this._sounds[name] = await this._audioCtx.decodeAudioData(buf);
-        this._norm[name] = normGain(this._sounds[name].getChannelData(0), AUDIO);
-      } catch (e) {
-        this._sounds[name] = null;
-        log.warn('effects', `sound failed: ${name} (${e?.message ?? e})`);
-      }
-    }));
-    log.info('effects', 'assets preloaded');
+    if (this._audioCtx) for (const [name, synth] of Object.entries(SFX)) {
+      const samples = synth(this._audioCtx.sampleRate);
+      const buf = this._audioCtx.createBuffer(1, samples.length, this._audioCtx.sampleRate);
+      buf.copyToChannel(samples, 0);
+      this._sounds[name] = buf;
+      this._norm[name] = normGain(samples, AUDIO);
+    }
+    log.info('effects', 'ready');
   }
 
   /** Audio graph for the recorder: { ctx, node } (node = master bus), or null without audio. */
@@ -473,9 +326,9 @@ export default class Effects {
     if (person) ctx.drawImage(person, 0, 0);
 
     // Layer 6.5: jutsu orb at the right palm — drawn in front of the person
-    if (this._rasengan?.isActive()) this._drawRasengan(ctx, w, h);
-    if (this._chidori?.isActive())  this._drawChidori(ctx, w, h);
-    if (this._fireball?.isActive()) this._drawFireball(ctx, w, h);
+    if (this._rasengan.isActive()) this._rasengan.draw(ctx, w, h);
+    if (this._chidori.isActive())  this._chidori.draw(ctx, w, h);
+    if (this._fireball.isActive()) { this._drawBurst(ctx, w, h); this._fireball.draw(ctx, w, h); }
 
     // Sharingan eyes — on top of the person's face, follows head via landmarks.
     if (SHARINGAN.ENABLED && this._sharinganOn && this._face) this._drawSharingan(ctx, w, h);
@@ -504,7 +357,7 @@ export default class Effects {
     this._cloneStartTime = performance.now();
     this._flashOpacity   = 0.8;
     this._chakraActive   = true;
-    this._playSoundChained('activation', 'kage_bunshin_no_jutsu', 0.8, 0.9);
+    this._playSound('activation', 0.8);
     this._CLONE_DEFS.forEach(def => {
       const id = setTimeout(() => this._playSound('clone_pop', 0.3), def.delay);
       this._cloneTimeouts.push(id);
@@ -652,126 +505,30 @@ export default class Effects {
   }
 
   _spawnSmoke(x, y, scale, now) {
-    const variant = this._smokeVariants[Math.floor(Math.random() * this._smokeVariants.length)];
-    this._activeSmokes.push({ x, y, scale, variant, startTime: now });
+    this._activeSmokes.push({ x, y, scale, seed: Math.floor(Math.random() * 1e6), startTime: now });
   }
 
   _drawSmokes(now, w, h) {
-    const FRAME_MS = 120;
-    const ctx = this._ctx;
-    const S   = h / 720;   // keep smoke size proportional across resolutions
+    const LIFE_MS = 700, SIZE = 230;       // px at 720p
+    const S = h / 720;
     this._activeSmokes = this._activeSmokes.filter(smoke => {
-      const frame = Math.floor((now - smoke.startTime) / FRAME_MS);
-      if (frame >= 5) return false;  // animation complete — remove
-      const img = this._smokeImages[`${smoke.variant}/${frame + 1}`];
-      if (!img || !img.naturalWidth) return true;  // not loaded yet — keep, skip draw
-      ctx.save();
-      ctx.globalAlpha = 0.8 * (1 - frame / 5);
-      ctx.translate(smoke.x, smoke.y);
-      ctx.scale(smoke.scale * S, smoke.scale * S);
-      ctx.drawImage(img, -img.width / 2, -img.height / 2);
-      ctx.restore();
+      const u = (now - smoke.startTime) / LIFE_MS;
+      if (u >= 1) return false;
+      drawPuff(this._ctx, smoke.x, smoke.y, SIZE * smoke.scale * S, u, smoke.seed);
       return true;
     });
   }
 
-  _drawRasengan(ctx, w, h) {
-    const fx = this._rasengan;
-    const a = fx.anchorPx(w, h);
-    if (!a) return;
-    // Chakra radial glow behind the orb (orange for Naruto, light-purple for Sasuke's Chidori)
-    const r = fx.drawSize(h) * 0.6;
-    if (r > 0) {
-      ctx.save();
-      ctx.globalCompositeOperation = 'screen';
-      ctx.globalAlpha = fx.isReleasing() ? 0.3 : 0.6;
-      const grad = ctx.createRadialGradient(a.x, a.y, 0, a.x, a.y, r);
-      grad.addColorStop(0, _hexA(this._chakraColor, 0.55));
-      grad.addColorStop(1, _hexA(this._chakraColor, 0));
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(a.x, a.y, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-    fx.draw(ctx, w, h);
-  }
-
-  _drawChidori(ctx, w, h) {
-    const fx = this._chidori;
-    const a = fx.anchorPx(w, h);
-    if (!a) return;
-    const size = fx.drawSize(h);
-    const dim  = fx.isReleasing() ? 0.4 : 1;
-
-    // Light-purple electric glow behind
-    if (size > 0) {
-      ctx.save();
-      ctx.globalCompositeOperation = 'screen';
-      ctx.globalAlpha = 0.55 * dim;
-      const grad = ctx.createRadialGradient(a.x, a.y, 0, a.x, a.y, size * 0.6);
-      grad.addColorStop(0, _hexA(this._chakraColor, 0.6));
-      grad.addColorStop(1, _hexA(this._chakraColor, 0));
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(a.x, a.y, size * 0.6, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // Procedural lightning arcs — regenerate geometry every few frames for a crackle.
-    this._arcFrame++;
-    if (this._arcs.length === 0 || this._arcFrame % CHIDORI.ARC_REGEN_FRAMES === 0) {
-      this._arcs = _genArcs(a.x, a.y, size * CHIDORI.ARC_LEN_FRAC, CHIDORI.ARC_COUNT,
-                            CHIDORI.ARC_SEGS, CHIDORI.ARC_JITTER);
-    }
-    const S = h / 720;
+  /** Ignition: a quick warm flash from the mouth outwards. */
+  _drawBurst(ctx, w, h) {
+    const p = this._fireball.age() * 1000 / FIREBALL.BURST_MS;
+    const a = this._fireball.anchorPx(w, h);
+    if (!a || p >= 1) return;
+    const env = p < 0.15 ? p / 0.15 : 1 - (p - 0.15) / 0.85;   // quick attack, slow fade
     ctx.save();
-    // 'screen' (not additive 'lighter'): overlapping strokes stay chakra-coloured
-    // instead of saturating to thick white bars.
     ctx.globalCompositeOperation = 'screen';
-    ctx.strokeStyle = this._chakraColor;
-    ctx.shadowColor = this._chakraColor;
-    ctx.shadowBlur  = CHIDORI.ARC_BLUR * S;
-    ctx.lineWidth   = CHIDORI.ARC_WIDTH * S;
-    ctx.lineJoin    = 'round';
-    ctx.globalAlpha = CHIDORI.ARC_ALPHA * dim;
-    for (const arc of this._arcs) {
-      ctx.beginPath();
-      ctx.moveTo(arc[0].x, arc[0].y);
-      for (let i = 1; i < arc.length; i++) ctx.lineTo(arc[i].x, arc[i].y);
-      ctx.stroke();
-    }
+    glow(ctx, a.x, a.y, w * (0.25 + 0.6 * p), '255,150,60', FIREBALL.BURST_ALPHA * env);
     ctx.restore();
-
-    // Video orb on top
-    fx.draw(ctx, w, h);
-  }
-
-  _drawFireball(ctx, w, h) {
-    const fx = this._fireball;
-    const a = fx.anchorPx(w, h);
-    if (!a) return;
-    // Ignition burst full-frame flash (behind the jet).
-    fx.drawBurst(ctx, w, h);
-    // Warm glow at the mouth. Fire is intrinsically orange — do NOT tint by chakra
-    // color (Sasuke's chakra is purple; the flame itself stays fire-colored).
-    const size = fx.drawSize(h);
-    if (size > 0) {
-      ctx.save();
-      ctx.globalCompositeOperation = 'screen';
-      ctx.globalAlpha = fx.isReleasing() ? 0.3 : 0.5;
-      const r = size * 0.35;
-      const grad = ctx.createRadialGradient(a.x, a.y, 0, a.x, a.y, r);
-      grad.addColorStop(0, _hexA(FIREBALL.GLOW_COLOR, 0.6));
-      grad.addColorStop(1, _hexA(FIREBALL.GLOW_COLOR, 0));
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(a.x, a.y, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-    fx.draw(ctx, w, h);
   }
 
   // ── Sharingan procedural eyes (S18) ──────────────────────────────────────────
@@ -906,36 +663,6 @@ export default class Effects {
     src.start();
   }
 
-  /** Play name1 immediately, then schedule name2 to start exactly when name1 ends.
-   *  If name2 failed to load (null buffer), falls back to playing name1 alone. */
-  _playSoundChained(name1, name2, vol1, vol2) {
-    const buf1 = this._sounds[name1];
-    const buf2 = this._sounds[name2];
-    if (!buf1 || !this._audioCtx) return;
-    this.resumeAudio();
-
-    // If name2 is unavailable, play name1 alone and exit
-    if (!buf2) { this._playSound(name1, vol1); return; }
-
-    const now = this._audioCtx.currentTime;
-
-    const src1  = this._audioCtx.createBufferSource();
-    const gain1 = this._audioCtx.createGain();
-    gain1.gain.value = vol1 * (this._norm[name1] ?? 1);
-    src1.buffer = buf1;
-    src1.connect(gain1);
-    gain1.connect(this._master ?? this._audioCtx.destination);
-    src1.start(now);
-
-    const src2  = this._audioCtx.createBufferSource();
-    const gain2 = this._audioCtx.createGain();
-    gain2.gain.value = vol2 * (this._norm[name2] ?? 1);
-    src2.buffer = buf2;
-    src2.connect(gain2);
-    gain2.connect(this._master ?? this._audioCtx.destination);
-    src2.start(now + buf1.duration);  // sample-accurate scheduling
-  }
-
   setChakraColor(hex) { this._chakraColor = hex; }
 }
 
@@ -951,31 +678,10 @@ export function shakeAt(t, cfg, S = 1, rng = Math.random, w = 1280, h = 720) {
   return { x: (rng() * 2 - 1) * amp, y: (rng() * 2 - 1) * amp, k };
 }
 
-/** Generate `n` jagged lightning polylines radiating from (cx,cy) out to ~len px. */
-function _genArcs(cx, cy, len, n, segs = 6, jitterRad = 0.5) {
-  const arcs = [];
-  for (let k = 0; k < n; k++) {
-    const baseAngle = Math.random() * Math.PI * 2;
-    const pts = [{ x: cx, y: cy }];
-    let x = cx, y = cy;
-    for (let i = 1; i <= segs; i++) {
-      const r = (len / segs) * i;
-      const ang = baseAngle + (Math.random() - 0.5) * jitterRad;   // angular wobble
-      x = cx + Math.cos(ang) * r + (Math.random() - 0.5) * len * 0.12;
-      y = cy + Math.sin(ang) * r + (Math.random() - 0.5) * len * 0.12;
-      pts.push({ x, y });
-    }
-    arcs.push(pts);
-  }
-  return arcs;
-}
-
-/** '#RRGGBB' + alpha → 'rgba(r,g,b,a)'. Falls back to the hex if it isn't 6-digit. */
-function _hexA(hex, alpha) {
-  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
-  if (!m) return hex;
-  const r = parseInt(m[1], 16), g = parseInt(m[2], 16), b = parseInt(m[3], 16);
-  return `rgba(${r},${g},${b},${alpha})`;
+/** '#RRGGBB' → 'r,g,b'. */
+function _rgb(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return `${n >> 16},${(n >> 8) & 255},${n & 255}`;
 }
 
 // A single Sharingan tomoe (comma): round head + curved tapering tail.
