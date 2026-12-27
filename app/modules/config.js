@@ -42,6 +42,9 @@ export const REFINE = Object.freeze({
   // only difference between them, so geometry always decides. How much higher the left index
   // fingertip is, in hand lengths: Tiger -0.04..0.04, Ram 0.44..0.59 (10 recordings, 2026-04-18).
   RAM_LIFT:            0.25,  // left fingertip higher than the right by more than this → Ram, else Tiger
+  // Tiger and Ram point both index fingers up (≥ 0.75 hand lengths above the knuckle in the
+  // first recordings); Serpent and Dragon never do (≤ 0.42).
+  INDEX_RAISED:        0.6,
   DRAGON_PINKY_DEEP:   0.10,  // L[20].y > L[17].y + this → Dragon
   SERPENT_PINKY_MAX:   0.05,  // L[20].y < L[17].y + this → Serpent pinky guard
 });

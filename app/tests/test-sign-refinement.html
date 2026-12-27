@@ -102,6 +102,38 @@ for (const [name, id] of Object.entries(ID)) {
   assert('T7: Tiger and Ram from far away', ok, 10);
 }
 
+// T9: fingers pointing down cannot be Tiger or Ram, however sure the network is.
+{
+  const p = probs({ 7: 0.98, 5: 0.018, 0: 0.002 });
+  const ok = recordings.serpent.map(s => r.refine(7, 0.98, ...hands(s), p, ASPECT));
+  assert('T9: confident "Ram" on Serpent recordings', ok.filter(x => x.classId === 5).length, 5);
+  assert('T9: confidence is rescaled without Tiger/Ram', Math.round(ok[0].confidence * 100), 90);
+}
+
+// T10: the shipped model + rules on all 20 recordings. None of them is in its training data.
+// Also as a 16:9 camera would report the same hands.
+{
+  await new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js';
+    s.onload = res; s.onerror = () => rej(new Error('TensorFlow.js did not load')); document.head.append(s);
+  });
+  const { default: Detector } = await import('../modules/detector.js');
+  const d = new Detector(); await d.load('../../models/gesture-model.json');
+  for (const aspect of [4 / 3, 16 / 9]) {
+    const k = ASPECT / aspect;
+    const seen = h => h.map(p => ({ x: 0.5 + (p.x - 0.5) * k, y: p.y, z: p.z * k }));
+    for (const [name, id] of Object.entries(ID)) {
+      const ok = recordings[name].filter(s => {
+        const [R, L] = hands(s).map(seen), q = d.predict(R, L, aspect);
+        const x = r.refine(q.classId, q.confidence, R, L, q.probabilities, aspect);
+        return x.classId === id && x.confidence >= 0.9;
+      }).length;
+      assert(`T10: ${name}, ${aspect > 1.5 ? '16:9' : '4:3'} camera, accepted and correct`, ok, 5);
+    }
+  }
+}
+
 // T8: a confident Serpent or Dragon is left alone; one missing hand passes through.
 assert('T8: confident Dragon untouched', r.refine(4, 0.99, ...hands(recordings.serpent[0])).classId, 4);
 assert('T8: one hand missing', r.refine(7, 0.80, hands(recordings.tiger[0])[0], null).classId, 7);

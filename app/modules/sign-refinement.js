@@ -6,6 +6,9 @@
 // Tiger recordings came back as Ram at ≥ 0.97). So for this pair geometry always decides, and the
 // confidence is the network's total belief in the pair.
 //
+// If neither index finger points up it cannot be either of them, so the network's next best
+// guess is used (it mistook Serpent for Ram about half the time on recordings it had not seen).
+//
 // Serpent (5) and Dragon (4) differ in shape, which the network does see. Rules only step in
 // when it is unsure (confidence < CONF_PASSTHROUGH):
 //   Serpent: fingertips below the knuckles on both hands, left pinky not deeply curled
@@ -35,7 +38,11 @@ export default class SignRefinement {
     if (!(rightLmks?.length >= 21 && leftLmks?.length >= 21)) return same;
 
     let refined = same;
-    if (confidence < REFINE.CONF_PASSTHROUGH) {
+    if ((classId === TIGER || classId === RAM) && probabilities &&
+        !_indexRaised(rightLmks, aspect) && !_indexRaised(leftLmks, aspect)) {
+      refined = _bestOther(probabilities);
+    }
+    if (refined === same && confidence < REFINE.CONF_PASSTHROUGH) {
       if (_isSerpentDir(rightLmks) && _isSerpentDir(leftLmks) && _hasSerpentPinky(leftLmks)) refined = { classId: SERPENT, confidence };
       else if (_isDragonPinky(leftLmks)) refined = { classId: DRAGON, confidence };
     }
@@ -52,11 +59,27 @@ export default class SignRefinement {
   }
 }
 
+/** Most likely class once Tiger and Ram are ruled out, with probabilities rescaled to match. */
+function _bestOther(p) {
+  let classId = 13, best = 0, total = 0;
+  for (let i = 0; i < p.length; i++) {
+    if (i === TIGER || i === RAM) continue;
+    total += p[i];
+    if (p[i] > best) { best = p[i]; classId = i; }
+  }
+  return { classId, confidence: total > 0 ? best / total : 0 };
+}
+
+const _handLength = (h, aspect) => Math.hypot((h[9].x - h[0].x) * aspect, h[9].y - h[0].y);
+
+function _indexRaised(h, aspect) {
+  return h[5].y - h[8].y > REFINE.INDEX_RAISED * _handLength(h, aspect);
+}
+
 /** How much higher the left index fingertip is than the right, in hand lengths (so the
  *  distance to the camera doesn't matter). Positive = left higher. */
 export function ramLift(R, L, aspect = 1) {
-  const len = h => Math.hypot((h[9].x - h[0].x) * aspect, h[9].y - h[0].y);
-  const size = (len(R) + len(L)) / 2;
+  const size = (_handLength(R, aspect) + _handLength(L, aspect)) / 2;
   return size > 0 ? (R[8].y - L[8].y) / size : 0;
 }
 
