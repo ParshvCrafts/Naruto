@@ -106,6 +106,7 @@ real camera resolution. All tunables live in `app/modules/config.js`.
   memorisation. The trainer validates on the last 15% of each sign's recordings and augments training rows only. A
   harder check trains on my first recordings and tests on 1,227 later ones: 93.7% correct (mean of 5 runs), counting
   Tiger and Ram as one seal because geometry splits those. Weakest: Dragon 77%, None 81%.
+  Reproduce it with `python landmark-collector/fair_eval.py`.
 - **Hard cases.** Tiger and Ram are the same hand shape with one hand higher, and the network cannot see that: each hand
   is centred on its own wrist first. So hand height always decides between them, and if neither index finger points up
   it is neither. The shipped model plus these rules reads all 20 separately recorded Tiger, Ram, Serpent and Dragon
