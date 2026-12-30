@@ -52,19 +52,19 @@ async function dbClear(db) {
 
 // --- Sign definitions ---
 const SIGNS = [
-  { id: 0,  name: 'Ne',      label: 'Rat',          img: 'rat.png'          },
-  { id: 1,  name: 'Ushi',    label: 'Ox',           img: 'ox.png'           },
-  { id: 2,  name: 'Tora',    label: 'Tiger',        img: 'tiger.png'        },
-  { id: 3,  name: 'U',       label: 'Hare',         img: 'hare.png'         },
-  { id: 4,  name: 'Tatsu',   label: 'Dragon',       img: 'dragon.png'       },
-  { id: 5,  name: 'Mi',      label: 'Serpent',      img: 'serpent.png'      },
-  { id: 6,  name: 'Uma',     label: 'Horse',        img: 'horse.png'        },
-  { id: 7,  name: 'Hitsuji', label: 'Ram',          img: 'ram.png'          },
-  { id: 8,  name: 'Saru',    label: 'Monkey',       img: 'monkey.png'       },
-  { id: 9,  name: 'Tori',    label: 'Bird',         img: 'bird.png'         },
-  { id: 10, name: 'Inu',     label: 'Dog',          img: 'dog.png'          },
-  { id: 11, name: 'I',       label: 'Boar',         img: 'boar.png'         },
-  { id: 12, name: 'Kage',    label: 'Shadow Clone', img: 'shadow_clone.png' },
+  { id: 0,  name: 'Ne',      label: 'Rat',          img: 'rat.webp'          },
+  { id: 1,  name: 'Ushi',    label: 'Ox',           img: 'ox.webp'           },
+  { id: 2,  name: 'Tora',    label: 'Tiger',        img: 'tiger.webp'        },
+  { id: 3,  name: 'U',       label: 'Hare',         img: 'hare.webp'         },
+  { id: 4,  name: 'Tatsu',   label: 'Dragon',       img: 'dragon.webp'       },
+  { id: 5,  name: 'Mi',      label: 'Serpent',      img: 'serpent.webp'      },
+  { id: 6,  name: 'Uma',     label: 'Horse',        img: 'horse.webp'        },
+  { id: 7,  name: 'Hitsuji', label: 'Ram',          img: 'ram.webp'          },
+  { id: 8,  name: 'Saru',    label: 'Monkey',       img: 'monkey.webp'       },
+  { id: 9,  name: 'Tori',    label: 'Bird',         img: 'bird.webp'         },
+  { id: 10, name: 'Inu',     label: 'Dog',          img: 'dog.webp'          },
+  { id: 11, name: 'I',       label: 'Boar',         img: 'boar.webp'         },
+  { id: 12, name: 'Kage',    label: 'Shadow Clone', img: 'shadow_clone.webp' },
   { id: 13, name: 'None',    label: 'Neutral',      img: null               },
 ];
 

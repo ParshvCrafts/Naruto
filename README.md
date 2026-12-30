@@ -121,7 +121,7 @@ real camera resolution. All tunables live in `app/modules/config.js`.
 | 3 | Hare (卯) | 8 | Monkey (申) | 13 | None |
 | 4 | Dragon (辰) | 9 | Bird (酉) | | |
 
-![All 12 hand seals](assets/signs/all_hand_signs.png)
+![All 12 hand seals](assets/signs/all_hand_signs.webp)
 
 ### Train your own model
 
@@ -183,5 +183,6 @@ serve.py        dev server (threaded, keep-alive, no-cache)
 - Code: MIT (see `LICENSE`). The open-palm distance test follows anime-ar-engine (MIT).
 - Libraries (CDN, pinned): MediaPipe Holistic, Selfie Segmentation and drawing utils (Apache-2.0), TensorFlow.js (Apache-2.0).
 - Effects: drawn in code (`app/modules/fx-draw.js`), MIT like the rest.
-- Naruto, its characters, hand-seal imagery and names belong to Masashi Kishimoto / Shueisha / TV Tokyo; they are used
+- The hand-seal pictures were made for this project.
+- Naruto, its characters and names belong to Masashi Kishimoto / Shueisha / TV Tokyo; they are used
   here for a non-commercial, educational fan project.

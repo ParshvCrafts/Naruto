@@ -19,17 +19,17 @@ const JUTSU_META = {
 
 const SIGN_NAMES = [
   'Ne (Rat)', 'Ushi (Ox)', 'Tora (Tiger)', 'U (Hare)',
-  'Tatsu (Dragon)', 'Mi (Snake)', 'Uma (Horse)', 'Hitsuji (Ram)',
+  'Tatsu (Dragon)', 'Mi (Serpent)', 'Uma (Horse)', 'Hitsuji (Ram)',
   'Saru (Monkey)', 'Tori (Bird)', 'Inu (Dog)', 'I (Boar)',
   'Kage Bunshin', 'None', 'Release'
 ];
 
 // Image filenames for each class (index = classId; null = no image)
 const SIGN_IMAGES = [
-  'rat.png', 'ox.png', 'tiger.png', 'hare.png',
-  'dragon.png', 'serpent.png', 'horse.png', 'ram.png',
-  'monkey.png', 'bird.png', 'dog.png', 'boar.png',
-  'shadow_clone.png', null, 'release.png'
+  'rat.webp', 'ox.webp', 'tiger.webp', 'hare.webp',
+  'dragon.webp', 'serpent.webp', 'horse.webp', 'ram.webp',
+  'monkey.webp', 'bird.webp', 'dog.webp', 'boar.webp',
+  'shadow_clone.webp', null, 'release.webp'
 ];
 
 export default class HUD {
@@ -270,6 +270,7 @@ export default class HUD {
       ctx.save();
       roundRect(ctx, 14 * S, 12 * S, 72 * S, 72 * S, 6 * S);
       ctx.clip();
+      ctx.imageSmoothingQuality = 'high';   // the pictures are 480 px: plain scaling leaves jagged lines
       ctx.drawImage(img, 14 * S, 12 * S, 72 * S, 72 * S);
       ctx.restore();
 
@@ -422,6 +423,7 @@ export default class HUD {
         ctx.globalAlpha = isDone ? 1.0 : 0.35;
         roundRect(ctx, cx + imgPad, panelY + imgPad, imgSize, imgSize, 4 * S);
         ctx.clip();
+        ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(signImg, cx + imgPad, panelY + imgPad, imgSize, imgSize);
         ctx.restore();
       }
@@ -444,7 +446,7 @@ export default class HUD {
       ctx.shadowColor = isDone ? this._chakraColor : 'transparent';
       ctx.shadowBlur  = isDone ? 6 * S : 0;
       ctx.textAlign   = 'center';
-      const label = (SIGN_NAMES[card] ?? '???').split(' ')[0];
+      const label = SIGN_NAMES[card]?.match(/\((.+)\)/)?.[1] ?? SIGN_NAMES[card] ?? '???';   // the pictures carry no names
       ctx.fillText(label, cx + cardW / 2, labelY);
       ctx.shadowBlur = 0;
     });

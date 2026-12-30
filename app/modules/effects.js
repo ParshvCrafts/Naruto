@@ -1,6 +1,6 @@
 // effects.js — Canvas rendering (layers 1-7)
 import { log } from './log.js';
-import { RASENGAN, CHIDORI, FIREBALL, SHARINGAN, CHAKRA_DEFAULT, AUDIO } from './config.js';
+import { RASENGAN, CHIDORI, FIREBALL, SHARINGAN, CHAKRA_DEFAULT, AUDIO, CLONES } from './config.js';
 import { normGain } from './audio-norm.js';
 import { frameK } from './anim.js';
 import { drawChidori, drawFire, drawPuff, drawRasengan, glow } from './fx-draw.js';
@@ -112,38 +112,7 @@ export default class Effects {
     this._chakraActive   = false;
     this._cloneStartTime = null;
 
-    // xFrac is a fraction of (w/2) — clone body center lands at (w/2 + xFrac*(w/2)).
-    // This scales correctly for any camera resolution (640p, 720p, 1080p, etc.).
-    // xFrac 1.0 = body center exactly at the screen edge; >1.0 = partially off-screen.
-    this._CLONE_DEFS = [
-      // Pair 1 — closest to real person
-      { xFrac: -0.125, y:  10, scale: 0.88, delay:  800 },
-      { xFrac:  0.125, y:  10, scale: 0.88, delay: 1000 },
-      // Pair 2
-      { xFrac: -0.250, y:  20, scale: 0.86, delay: 1200 },
-      { xFrac:  0.250, y:  20, scale: 0.86, delay: 1400 },
-      // Pair 3
-      { xFrac: -0.375, y:   5, scale: 0.84, delay: 1600 },
-      { xFrac:  0.375, y:   5, scale: 0.84, delay: 1800 },
-      // Pair 4
-      { xFrac: -0.500, y: -10, scale: 0.82, delay: 2000 },
-      { xFrac:  0.500, y: -10, scale: 0.82, delay: 2200 },
-      // Pair 5
-      { xFrac: -0.625, y:  15, scale: 0.80, delay: 2400 },
-      { xFrac:  0.625, y:  15, scale: 0.80, delay: 2600 },
-      // Pair 6
-      { xFrac: -0.750, y:  -5, scale: 0.79, delay: 2800 },
-      { xFrac:  0.750, y:  -5, scale: 0.79, delay: 2800 },
-      // Pair 7
-      { xFrac: -0.875, y:   0, scale: 0.78, delay: 2950 },
-      { xFrac:  0.875, y:   0, scale: 0.78, delay: 2950 },
-      // Pair 8 — body center ~40px from screen edge at 1280px
-      { xFrac: -0.938, y:  10, scale: 0.77, delay: 3100 },
-      { xFrac:  0.938, y:  10, scale: 0.77, delay: 3100 },
-      // Pair 9 — body center just past edge; partial silhouette for "army beyond" effect
-      { xFrac: -1.031, y:  -5, scale: 0.76, delay: 3250 },
-      { xFrac:  1.031, y:  -5, scale: 0.76, delay: 3250 },
-    ];
+    this._CLONE_DEFS = CLONES.map(def => ({ ...def }));   // copies: each keeps its own smoke state
 
     this._activeSmokes  = [];
 

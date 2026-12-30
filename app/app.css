@@ -36,7 +36,8 @@ video, #canvas, #hud-canvas {
 }
 /* Wrapper aspect now equals camera aspect exactly → 100%×100% fills with no crop.
    object-fit:contain is a harmless safety net if a device reports odd dims. */
-video       { z-index: 0; object-fit: contain; }
+/* Mirrored like the canvas above it: the bare video is what shows until the first tracked frame. */
+video       { z-index: 0; object-fit: contain; transform: scaleX(-1); }
 #canvas     { z-index: 1; }
 #hud-canvas { z-index: 2; pointer-events: none; }
 

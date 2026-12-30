@@ -121,13 +121,28 @@ export const RASENGAN = Object.freeze({
   PALM_OPEN_MS:     170,   // right palm open this long to activate
   PALM_CLOSE_MS:    270,   // right palm closed this long to release
   LOST_MS:          1500,  // right hand tracking lost this long while active → auto-release
-  BASE_FRAC:        0.55,  // orb size = BASE_FRAC * canvas.height * scale
-  SCALE_START:      0.8,
-  SCALE_MAX:        2.5,
+  BASE_FRAC:        0.38,  // orb size = BASE_FRAC * canvas.height * scale; the ball itself is 0.72 of that
+  SCALE_START:      0.5,
+  SCALE_MAX:        1.0,   // full size: a ball a bit over a quarter of the picture high, about one hand
   SCALE_RAMP:       0.015, // per-frame growth
   ANCHOR_EMA:       0.4,   // smoothing on the hand anchor (removes jitter)
   RELEASE_MS:       500,   // shrink+fade duration on release
 });
+
+// ─── Shadow Clones (Naruto) ───────────────────────────────────────────────────
+// x: fraction of half the width from the centre (1 = body centred on the screen edge, more =
+// partly outside, for the "army goes on" look). y: px at 720p. delay: ms after the seal.
+export const CLONES = Object.freeze([
+  [-0.125, 10, 0.88,  800], [0.125, 10, 0.88, 1000],
+  [-0.250, 20, 0.86, 1200], [0.250, 20, 0.86, 1400],
+  [-0.375,  5, 0.84, 1600], [0.375,  5, 0.84, 1800],
+  [-0.500, -10, 0.82, 2000], [0.500, -10, 0.82, 2200],
+  [-0.625, 15, 0.80, 2400], [0.625, 15, 0.80, 2600],
+  [-0.750, -5, 0.79, 2800], [0.750, -5, 0.79, 2800],
+  [-0.875,  0, 0.78, 2950], [0.875,  0, 0.78, 2950],
+  [-0.938, 10, 0.77, 3100], [0.938, 10, 0.77, 3100],
+  [-1.031, -5, 0.76, 3250], [1.031, -5, 0.76, 3250],
+].map(([xFrac, y, scale, delay]) => Object.freeze({ xFrac, y, scale, delay })));
 
 // ─── Chidori (Sasuke) ─────────────────────────────────────────────────────────
 // Sequence-gated (Ox→Hare→Monkey → READY → right palm). Same AnchoredFX class.
