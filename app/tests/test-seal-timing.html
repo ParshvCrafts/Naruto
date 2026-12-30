@@ -38,12 +38,12 @@ function make() {
   return e;
 }
 /** Hold one input for `ms` at `fps`. `dropEvery`: every nth frame reads as None. */
-function hold(e, classId, ms, fps, dropEvery = 0) {
+function hold(e, classId, ms, fps, dropEvery = 0, conf = 0.99) {
   const n = Math.round(ms * fps / 1000);
   for (let i = 1; i <= n; i++) {
     clock += 1000 / fps;
     const dropped = dropEvery && i % dropEvery === 0;
-    e.update(dropped ? NONE : classId, dropped ? 0 : 0.99);
+    e.update(dropped ? NONE : classId, dropped ? 0 : conf);
   }
 }
 function perform(seals, holdMs, fps, gapMs = 300, dropEvery = 0) {
@@ -52,13 +52,13 @@ function perform(seals, holdMs, fps, gapMs = 300, dropEvery = 0) {
   return e.getReady();
 }
 
-// A: the same 1.3 s hold works at every frame rate a laptop is likely to manage.
+// A: the same 0.9 s hold works at every frame rate a laptop is likely to manage.
 for (const fps of [60, 30, 20, 15, 10, 6]) {
-  assert(`A: Chidori, 1.3 s holds at ${fps} fps`, perform(SEQUENCES.chidori, 1300, fps), 'chidori');
+  assert(`A: Chidori, 0.9 s holds at ${fps} fps`, perform(SEQUENCES.chidori, 900, fps), 'chidori');
 }
 // B: too short is still too short, at every frame rate (a glimpse must not count).
 for (const fps of [60, 30, 10]) {
-  assert(`B: 0.6 s holds never count at ${fps} fps`, perform(SEQUENCES.chidori, 600, fps), null);
+  assert(`B: 0.3 s holds never count at ${fps} fps`, perform(SEQUENCES.chidori, 300, fps), null);
 }
 // C: holding a seal longer than needed never undoes progress.
 for (const s of [2.2, 3.5, 8]) {
@@ -68,18 +68,14 @@ assert('C: Fireball survives 3 s holds', perform(SEQUENCES.fireball, 3000, 30), 
 // D: slow machines can finish the six-seal sequence.
 assert('D: Fireball at 6 fps', perform(SEQUENCES.fireball, 1400, 6), 'fireball');
 
-// E: one unreadable frame in ten (tracking flicker) does not restart the hold.
-assert('E: 10% dropped frames', perform(SEQUENCES.chidori, 1600, 30, 300, 10), 'chidori');
-// ...but a coin-flip signal is not a seal.
+// E: unreadable frames (tracking flicker) do not restart the hold.
+assert('E: 10% dropped frames', perform(SEQUENCES.chidori, 1000, 30, 300, 10), 'chidori');
+assert('E: a third of the frames dropped', perform(SEQUENCES.chidori, 1500, 30, 300, 3), 'chidori');
+// ...but a seal seen in one frame out of four is not being held.
 {
   const e = make();
-  hold(e, 1, 6000, 30, 2);
-  assert('E: 50% dropped frames never confirm', e.getSequenceState().jutsuName, null);
-}
-{
-  const e = make();
-  for (let i = 0; i < 180; i++) { clock += 33; e.update(i % 2 ? 1 : 5, 0.99); }
-  assert('E: two alternating seals never confirm', e.getSequenceState().jutsuName, null);
+  for (let i = 0; i < 240; i++) { clock += 33; e.update(i % 4 ? NONE : 1, 0.99); }
+  assert('E: 75% dropped frames never confirm', e.getSequenceState().jutsuName, null);
 }
 
 // F: an abandoned sequence expires by itself, with no further seal needed (the app
@@ -88,25 +84,45 @@ assert('E: 10% dropped frames', perform(SEQUENCES.chidori, 1600, 30, 300, 10), '
   const e = make();
   hold(e, 1, 1300, 30);
   assert('F: sequence started', e.getSequenceState().jutsuName, 'chidori');
-  hold(e, NONE, 4000, 30);
-  assert('F: still alive after 4 s', e.getSequenceState().jutsuName, 'chidori');
+  hold(e, NONE, 7000, 30);
+  assert('F: still alive after 7 s', e.getSequenceState().jutsuName, 'chidori');
   hold(e, NONE, 1500, 30);
-  assert('F: expired after 5 s without a seal', e.getSequenceState().jutsuName, null);
+  assert('F: expired after 8 s without a seal', e.getSequenceState().jutsuName, null);
 }
 // G: the timer never runs out on someone who is holding the right next seal.
 {
   const e = make();
   hold(e, 1, 1300, 30);
-  hold(e, NONE, 4500, 30);
+  hold(e, NONE, 7600, 30);
   hold(e, 3, 1300, 30);
-  assert('G: next seal begun at 4.5 s still counts', e.getSequenceState().completed.length, 2);
+  assert('G: next seal begun at 7.6 s still counts', e.getSequenceState().completed.length, 2);
 }
 // H: a real wrong seal still resets, once.
 {
   const e = make();
   hold(e, 5, 1300, 30); hold(e, NONE, 300, 30);
-  hold(e, 11, 1300, 30);
-  assert('H: wrong seal resets the sequence', e.getSequenceState().jutsuName, null);
+  hold(e, 11, 1800, 30);
+  assert('H: a wrong seal held on purpose resets the sequence', e.getSequenceState().jutsuName, null);
+}
+// H1: passing through another seal on the way to the next one does not.
+{
+  const e = make();
+  hold(e, 5, 900, 30); hold(e, 11, 1000, 30); hold(e, 7, 1200, 30);
+  assert('H1: a wrong seal for one second is forgiven', e.getSequenceState().completed.join(), '5,7');
+}
+// L: the seal the sequence waits for is accepted at lower confidence; any other is not.
+{
+  const e = make();
+  hold(e, 1, 900, 30, 0, 0.7);
+  assert('L: a sequence can start at 0.7 confidence', e.getSequenceState().completed.join(), '1');
+  hold(e, NONE, 300, 30); hold(e, 3, 900, 30, 0, 0.5);
+  assert('L: but 0.5 is still a guess', e.getSequenceState().completed.length, 1);
+  hold(e, 11, 3000, 30, 0, 0.8);
+  assert('L: an unsure wrong seal never breaks it', e.getSequenceState().completed.length, 1);
+  const n = new JutsuEngine(); n.setCharacter('naruto'); let fired = 0;
+  n.onActivation('shadowClone', () => { fired++; });
+  hold(n, 12, 3000, 30, 0, 0.8);
+  assert('L: clones still need a sure seal', fired, 0);
 }
 // H2: hands lost for half a second mid-hold, then back on the same seal: progress is kept.
 {
@@ -117,18 +133,18 @@ assert('E: 10% dropped frames', perform(SEQUENCES.chidori, 1600, 30, 300, 10), '
 // I: a pause (hidden tab, camera stall) is not holding time.
 {
   const e = make();
-  hold(e, 1, 500, 30);
+  hold(e, 1, 350, 30);
   clock += 3000;
-  hold(e, 1, 400, 30);
+  hold(e, 1, 350, 30);
   assert('I: a 3 s stall does not complete the hold', e.getSequenceState().jutsuName, null);
 }
 // J: hold progress is exposed for the HUD: rises to 1, and is 0 for a seal already counted.
 {
   const e = make();
-  hold(e, 1, 500, 30);
+  hold(e, 1, 330, 30);
   const p = e.getHoldProgress?.() ?? {};
   assert('J: names the seal being held', p.classId, 1);
-  assert('J: about half way at 0.5 s', p.ratio > 0.4 && p.ratio < 0.6, true);
+  assert('J: about half way at 0.3 s', p.ratio > 0.4 && p.ratio < 0.6, true);
   hold(e, 1, 1500, 30);
   assert('J: 0 once the seal has been counted', e.getHoldProgress?.().ratio, 0);
 }

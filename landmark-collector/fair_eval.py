@@ -5,9 +5,11 @@ Here the test set is every sample recorded after the first dataset was saved. Se
 trainer's own (100 epochs, batch 16, 3 jittered copies). Tiger and Ram count as one seal: the
 network cannot separate them, and the app decides by hand height (sign-refinement.js).
 
-usage: python landmark-collector/fair_eval.py      (needs numpy and torch; 5 parallel runs, about 8 minutes)
+usage: python landmark-collector/fair_eval.py [extra.json]   (needs numpy and torch; 5 parallel runs, about 8 minutes)
+extra.json: more training samples in the same {class: [126 numbers, ...]} form, never used for testing
 """
 import json
+import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -27,13 +29,17 @@ def load():
     return X[early].astype("f"), y[early], X[~early].astype("f"), y[~early]
 
 
-def run(seed):
+def run(seed, extra=None):
     import torch
     import torch.nn as nn
     torch.set_num_threads(1)
     torch.manual_seed(seed)
     rng = np.random.RandomState(seed)
     X, y, X_test, _ = load()
+    if extra:
+        more = json.loads(Path(extra).read_text())
+        X = np.vstack([X] + [np.array(v, "f") for v in more.values() if v])
+        y = np.concatenate([y] + [np.full(len(v), int(k)) for k, v in more.items() if v])
     X = torch.tensor(np.vstack([X] + [X + rng.uniform(-0.02, 0.02, X.shape).astype("f") for _ in range(3)]))
     y = torch.tensor(np.tile(y, 4))
     norm = dict(eps=1e-3, momentum=0.01)
@@ -67,7 +73,7 @@ def main():
     merge = lambda c: np.where(c == RAM, TIGER, c)
     raw, ruled, recall = [], [], []
     with ProcessPoolExecutor(5) as pool:
-        for probs in pool.map(run, range(5)):
+        for probs in pool.map(run, range(5), [sys.argv[1] if len(sys.argv) > 1 else None] * 5):
             best = probs.argmax(1)
             fixed = probs.copy()
             fixed[np.ix_(folded & np.isin(best, [TIGER, RAM]), [TIGER, RAM])] = 0
@@ -75,7 +81,7 @@ def main():
             raw.append((merge(best) == merge(y)).mean())
             ruled.append(hit.mean())
             recall.append([(hit[merge(y) == c].mean(), (merge(best) == merge(y))[merge(y) == c].mean()) for c in range(14) if c != RAM])
-    print(f"{len(X_train)} training samples, {len(X)} later test samples, 5 runs")
+    print(f"{len(X_train)} first recordings to train on, {len(X)} later test samples, 5 runs")
     print(f"network alone {np.mean(raw):.1%}   with the raised-finger rule {np.mean(ruled):.1%}   runs {np.round(ruled, 3)}")
     for name, (with_rule, alone) in zip([n for i, n in enumerate(NAMES) if i != RAM], np.mean(recall, 0)):
         print(f"  {name:10} {with_rule:4.0%}   (network alone {alone:4.0%})")

@@ -4,7 +4,11 @@ import { RASENGAN, CHIDORI, FIREBALL, SHARINGAN, CHAKRA_DEFAULT, AUDIO } from '.
 import { normGain } from './audio-norm.js';
 import { frameK } from './anim.js';
 import { drawChidori, drawFire, drawPuff, drawRasengan, glow } from './fx-draw.js';
-import { SFX } from './sfx.js';
+import { startLoop } from './loop-sound.js';
+import { withRetry } from './retry.js';
+
+const ONE_SHOTS = ['activation', 'clone_pop', 'kage_bunshin_no_jutsu', 'sharingan'];
+const LOOPS     = ['rasengan', 'chidori', 'fireball'];   // each runs as long as its effect does
 
 /**
  * AnchoredFX — an effect that follows a body point: grows in, tracks a smoothed anchor, and
@@ -147,6 +151,7 @@ export default class Effects {
     this._norm     = {};     // name → loudness-normalising gain (measured at decode)
     this._audioCtx = null;
     this._master   = null;   // all SFX → master gain → compressor → speakers (+ recorder tap)
+    this._loops    = {};     // name → stop() of a jutsu sound that is running now
     this._cloneTimeouts = [];
 
     // Sequential release animation state
@@ -223,7 +228,7 @@ export default class Effects {
   }
 
   /** Prepare the sounds. Audio is optional: without it the app runs silent rather than failing. */
-  async preload() {
+  async preload(assetsBase = '../assets') {
     try {
       this._audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     } catch (e) {
@@ -240,13 +245,21 @@ export default class Effects {
       this._master.connect(comp);
       comp.connect(this._audioCtx.destination);
     }
-    if (this._audioCtx) for (const [name, synth] of Object.entries(SFX)) {
-      const samples = synth(this._audioCtx.sampleRate);
-      const buf = this._audioCtx.createBuffer(1, samples.length, this._audioCtx.sampleRate);
-      buf.copyToChannel(samples, 0);
-      this._sounds[name] = buf;
-      this._norm[name] = normGain(samples, AUDIO);
-    }
+    // One missing sound must not cost the others, or the app.
+    if (this._audioCtx) await Promise.all([...ONE_SHOTS, ...LOOPS].map(async name => {
+      try {
+        const bytes = await withRetry(async () => {
+          const res = await fetch(`${assetsBase}/sounds/${name}.mp3`);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.arrayBuffer();
+        });
+        const buf = await this._audioCtx.decodeAudioData(bytes);
+        this._sounds[name] = buf;
+        this._norm[name] = normGain(buf.getChannelData(0), AUDIO);
+      } catch (e) {
+        log.warn('effects', `sound failed: ${name} (${e?.message ?? e})`);
+      }
+    }));
     log.info('effects', 'ready');
   }
 
@@ -269,6 +282,7 @@ export default class Effects {
 
   render(videoEl, segMask, { canvas, jutsuActive }) {
     if (!this._canvas) this.init(canvas);
+    this._syncLoops();
     const ctx = this._ctx;
     const w = canvas.width, h = canvas.height;
     // Camera not delivering frames yet (or lost): a 0×0 canvas makes drawImage throw.
@@ -358,6 +372,7 @@ export default class Effects {
     this._flashOpacity   = 0.8;
     this._chakraActive   = true;
     this._playSound('activation', 0.8);
+    this._playSound('kage_bunshin_no_jutsu', 0.9, this._sounds.activation?.duration);
     this._CLONE_DEFS.forEach(def => {
       const id = setTimeout(() => this._playSound('clone_pop', 0.3), def.delay);
       this._cloneTimeouts.push(id);
@@ -650,7 +665,7 @@ export default class Effects {
     });
   }
 
-  _playSound(name, volume = 1.0) {
+  _playSound(name, volume = 1.0, delay = 0) {
     const buf = this._sounds[name];
     if (!buf || !this._audioCtx) return;
     this.resumeAudio();
@@ -660,7 +675,31 @@ export default class Effects {
     src.buffer = buf;
     src.connect(gain);
     gain.connect(this._master ?? this._audioCtx.destination);
-    src.start();
+    src.start(this._audioCtx.currentTime + delay);
+  }
+
+  /**
+   * Match the running sounds to the running effects. Called every frame, so no path can leave one
+   * on. If frames stop coming (hidden tab, lost camera), a timer silences them until they resume.
+   */
+  _syncLoops() {
+    clearTimeout(this._loopWatch);
+    this._loopWatch = setTimeout(() => this._stopLoops(), 700);
+    for (const name of LOOPS) {
+      const fx = this[`_${name}`], on = fx.isActive() && !fx.isReleasing();
+      if (on && !this._loops[name] && this._sounds[name] && this._audioCtx) {
+        this.resumeAudio();
+        this._loops[name] = startLoop(this._audioCtx, this._master, this._sounds[name], AUDIO.JUTSU_VOL * this._norm[name]);
+      } else if (!on && this._loops[name]) {
+        this._loops[name]();
+        delete this._loops[name];
+      }
+    }
+  }
+
+  _stopLoops() {
+    for (const stop of Object.values(this._loops)) stop();
+    this._loops = {};
   }
 
   setChakraColor(hex) { this._chakraColor = hex; }

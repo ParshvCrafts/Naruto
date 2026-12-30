@@ -62,7 +62,7 @@ export default class JutsuEngine {
   /**
    * Feed one frame. Holding is measured in time, not frames, so a seal takes equally long
    * on a 60 fps desktop and a 10 fps laptop. The meter is leaky: an unreadable or different
-   * frame drains it HOLD_DRAIN times faster than a matching one fills it. Brief tracking
+   * frame drains it at HOLD_DRAIN times the speed a matching one fills it. Brief tracking
    * flicker therefore costs a moment, while a signal that is right less than
    * HOLD_DRAIN / (1 + HOLD_DRAIN) of the time never confirms.
    */
@@ -75,7 +75,8 @@ export default class JutsuEngine {
     const dt = stalled ? 0 : gap;
     if (stalled) this._clearHold();
 
-    const seal = classId === this._NONE_CLASS || !(confidence >= this._CONF_MIN) ? null : classId;
+    const enough = this._isExpected(classId) ? ENGINE.CONF_EXPECTED : this._CONF_MIN;
+    const seal = classId === this._NONE_CLASS || !(confidence >= enough) ? null : classId;
 
     // Re-arm a counted seal once the hands have left it for a moment.
     if (this._spentClass !== null) {
@@ -85,6 +86,12 @@ export default class JutsuEngine {
       else if (this._awayMs === 0 && this._seqActive) this._seqLastTime = now;
     }
     const candidate = seal !== null && seal === this._spentClass ? null : seal;
+
+    // The right seal never has to wait for a wrong one to drain away first.
+    if (candidate !== this._holdClass && this._isExpected(candidate) && !this._isExpected(this._holdClass)) {
+      this._clearHold();
+      this._holdClass = candidate;
+    }
 
     if (candidate !== null && candidate === this._holdClass) {
       this._heldMs += dt;
@@ -101,13 +108,28 @@ export default class JutsuEngine {
 
     this._expireSequence(now);
 
-    if (this._heldMs >= ENGINE.HOLD_MS && this._holdFrames >= ENGINE.HOLD_MIN_FRAMES) {
+    if (this._heldMs >= this._holdNeeded(this._holdClass) && this._holdFrames >= ENGINE.HOLD_MIN_FRAMES) {
       const confirmed = this._holdClass;
       this._clearHold();
       this._spentClass = confirmed;
       this._awayMs = 0;
       this._checkActivation(confirmed);
     }
+  }
+
+  /** Is this the seal the player is most likely trying to make right now? */
+  _isExpected(classId) {
+    if (this._character !== 'sasuke') return false;
+    if (this._seqActive) return classId === this._sequences[this._seqActive].sequence[this._seqBuffer.length];
+    return Object.values(this._sequences).some(def => def.sequence[0] === classId);
+  }
+
+  /**
+   * Hands pass through other seals on the way to the next one, and the network misreads some
+   * frames. So breaking a sequence takes a deliberate hold, much longer than continuing it.
+   */
+  _holdNeeded(classId) {
+    return this._seqActive && !this._isExpected(classId) ? ENGINE.WRONG_HOLD_MS : ENGINE.HOLD_MS;
   }
 
   _clearHold() {
@@ -240,7 +262,7 @@ export default class JutsuEngine {
 
   /** What is being held and how close it is to counting, for the HUD. */
   getHoldProgress() {
-    return { classId: this._holdClass, ratio: Math.min(1, this._heldMs / ENGINE.HOLD_MS) };
+    return { classId: this._holdClass, ratio: Math.min(1, this._heldMs / this._holdNeeded(this._holdClass)) };
   }
 
   reset() {

@@ -15,13 +15,15 @@ export const CHAKRA_DEFAULT = '#00BFFF';
 
 // ─── Jutsu engine ─────────────────────────────────────────────────────────────
 export const ENGINE = Object.freeze({
-  HOLD_MS:            1000,   // hold a seal this long for it to count (same at any frame rate)
-  HOLD_DRAIN:         2,      // a non-matching frame drains the hold this many times faster
+  HOLD_MS:            600,    // hold a seal this long for it to count (same at any frame rate)
+  WRONG_HOLD_MS:      1500,   // mid-sequence, a wrong seal must be held this long to break it
+  HOLD_DRAIN:         0.5,    // a non-matching frame drains the hold at this share of the fill speed
   HOLD_MIN_FRAMES:    4,      // and at least this many matching frames, however slow the camera
   REARM_MS:           200,    // hands must leave a counted seal this long before it can count again
   MAX_FRAME_GAP_MS:   500,    // a longer gap between frames is a stall, not holding time
   CONF_MIN:           0.90,   // minimum per-frame confidence to accept a prediction
-  SEQ_TIMEOUT_MS:     5000,   // ms before an incomplete sequence resets
+  CONF_EXPECTED:      0.60,   // enough for the seal a sequence is waiting for (or could start with)
+  SEQ_TIMEOUT_MS:     8000,   // ms before an incomplete sequence resets
   SEQ_COOLDOWN_MS:    1200,   // anti-cross-seed: no NEW sequence may start within this of a reset
   AUTO_RESET_MS:      8000,   // non-shadowClone jutsu auto-reset safety net
   SHADOW_CLONE_CLASS: 12,
@@ -220,6 +222,7 @@ export const AUDIO = Object.freeze({
   COMP_THRESHOLD_DB: -12,   // master compressor: stacked clone pops can't clip
   COMP_RATIO:        4,
   SHARINGAN_VOL:     0.7,
+  JUTSU_VOL:         0.8,   // Rasengan, Chidori and Fireball while they run
 });
 
 // ─── Recording (S19) ──────────────────────────────────────────────────────────

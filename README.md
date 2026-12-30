@@ -8,7 +8,7 @@
 > the Uchiha Fireball and the Sharingan. Everything runs locally in the browser; no server, no install.
 
 **[Try it live →](https://parshvcrafts.github.io/Naruto/)** (desktop Chrome or Edge, allow the camera; video never
-leaves your machine). The seal model was trained on my hands, so if a seal won't register for you, every seal and
+leaves your machine). The seal model was trained mostly on my hands, so if a seal won't register for you, every seal and
 gesture also has a keyboard key (table below).
 
 <!-- Hero clip: record with the app's own recorder (see "Recording a demo"), then
@@ -28,9 +28,9 @@ anchored to your hands, mouth and eyes.
 ## Highlights
 
 - **Custom dataset + model.** A 14-class MLP (TensorFlow.js) over both hands' 3-D landmarks from MediaPipe Holistic,
-  trained on 3,206 samples I recorded of my own hands. Geometric rules separate the look-alike seals
-  (Tiger / Ram / Dragon / Serpent).
-- **From noisy frames to intent.** A seal counts after one second of holding, measured in time so it feels the same at
+  trained on 3,206 samples I recorded of my own hands plus 1,464 public photos of other people's. Geometric rules
+  separate the look-alike seals (Tiger / Ram / Dragon / Serpent).
+- **From noisy frames to intent.** A seal counts after 0.6 seconds of holding, measured in time so it feels the same at
   10 fps and 60 fps. Tracking flicker is tolerated, holding too long is harmless, and a two-step "ready/armed → gesture"
   activation keeps jutsu from firing by accident.
 - **Effects anchored to the body.** Lightning, wind and fire drawn in code at the palm (Rasengan, Chidori) or
@@ -48,7 +48,7 @@ anchored to your hands, mouth and eyes.
 
 | Character | Jutsu | How to cast | Keyboard |
 |---|---|---|---|
-| Naruto | **Shadow Clone** | Hold the cross seal (Kage Bunshin) about a second: 18 clones burst from smoke | `k` |
+| Naruto | **Shadow Clone** | Hold the cross seal (Kage Bunshin) for a moment: 18 clones burst from smoke | `k` |
 | Naruto | Release clones | Left hand: index + middle up, others curled | `g` |
 | Naruto | **Rasengan** | Release sign with the left hand, then open your right palm; close the fist to end | `g`, then `p` / `p` |
 | Sasuke | **Chidori** | Ox → Hare → Monkey, then open your right palm | `2 4 9`, then `p` / `p` |
@@ -92,21 +92,22 @@ flowchart LR
 
 Each frame: Holistic returns hand, face and pose landmarks → each hand is wrist-centred and scale-normalised into a
 126-value vector → the MLP predicts a seal → geometric rules settle the look-alikes → the engine counts a seal once it
-has been held for a second at ≥ 0.90 confidence → the state machine (IDLE, CAROUSEL, SEQUENCE,
+has been held for 0.6 seconds at ≥ 0.90 confidence (≥ 0.60 for the seal a sequence is waiting for; a wrong seal needs
+1.5 seconds to break a sequence) → the state machine (IDLE, CAROUSEL, SEQUENCE,
 per-jutsu READY/ARMED, JUTSU_*, RELEASING) decides what may happen next → effects and HUD render on two stacked canvases, scaled by the
 real camera resolution. All tunables live in `app/modules/config.js`.
 
 ## Training story
 
-- **Data.** I recorded 3,206 live samples of all 14 classes with the in-browser trainer (`/trainer/`). Every one is of my
-  own hands.
+- **Data.** I recorded 3,206 live samples of all 14 classes with the in-browser trainer (`/trainer/`), all of my own
+  hands. To make it less tied to how I hold a seal, I added hand points from 1,464 public photos of other people making them.
 - **Model.** Dense 128 → 64 → 32 → 14 with BatchNorm and dropout, trained in the browser or with an exported Keras
   copy that writes TF.js weights directly.
 - **Honest evaluation.** Consecutive webcam frames are nearly identical, so a random train/validation split measures
   memorisation. The trainer validates on the last 15% of each sign's recordings and augments training rows only. A
-  harder check trains on my first recordings and tests on 1,227 later ones: 93.7% correct (mean of 5 runs), counting
-  Tiger and Ram as one seal because geometry splits those. Weakest: Dragon 77%, None 81%.
-  Reproduce it with `python landmark-collector/fair_eval.py`.
+  harder check trains on my first recordings and the photos, and tests on 1,227 later recordings: 97.1% correct (mean of 5
+  runs), counting Tiger and Ram as one seal because geometry splits those. Weakest: Dragon 76%. Without the photos it is
+  93.7%. `python landmark-collector/fair_eval.py` reproduces the second number; the photo points are not in this repo.
 - **Hard cases.** Tiger and Ram are the same hand shape with one hand higher, and the network cannot see that: each hand
   is centred on its own wrist first. So hand height always decides between them, and if neither index finger points up
   it is neither. The shipped model plus these rules reads all 20 separately recorded Tiger, Ram, Serpent and Dragon
@@ -173,7 +174,7 @@ serve.py        dev server (threaded, keep-alive, no-cache)
 
 ## Limitations
 
-- The classifier is trained on one person's hands; other people may need to record their own samples.
+- The classifier is trained mostly on one person's hands; other people may need to record their own samples.
 - Tracking needs decent front lighting; desktop Chrome or Edge recommended (MediaPipe Holistic is GPU-heavy).
 - MediaPipe Holistic is a legacy solution; migrating to `@mediapipe/tasks-vision` is on the roadmap.
 
@@ -181,6 +182,6 @@ serve.py        dev server (threaded, keep-alive, no-cache)
 
 - Code: MIT (see `LICENSE`). The open-palm distance test follows anime-ar-engine (MIT).
 - Libraries (CDN, pinned): MediaPipe Holistic, Selfie Segmentation and drawing utils (Apache-2.0), TensorFlow.js (Apache-2.0).
-- Effects and sounds: drawn and synthesised in code (`app/modules/fx-draw.js`, `sfx.js`), MIT like the rest.
+- Effects: drawn in code (`app/modules/fx-draw.js`), MIT like the rest.
 - Naruto, its characters, hand-seal imagery and names belong to Masashi Kishimoto / Shueisha / TV Tokyo; they are used
   here for a non-commercial, educational fan project.

@@ -34,33 +34,46 @@ async function open(name, { character = 'sasuke', fps = 30 } = {}) {
 const mode = (page, want, timeout = 8000) =>
   page.waitForFunction(m => window.__naruto.state.mode === m, want, { timeout, polling: 30 });
 
+/** The jutsu sounds running right now, e.g. "chidori". Waits, because they follow the next frame. */
+const sound = (page, want) => page.waitForFunction(w => Object.keys(window.__naruto.fx._loops).join() === w, want, { timeout: 3000 });
+
 const runs = {
   async 'chidori cast and release'() {
     const p = await open('chidori');
     for (const k of ['2', '4', '9']) await p.keyboard.press(k);
     await mode(p, 'CHIDORI_READY'); await p.keyboard.press('p');
-    await mode(p, 'JUTSU_CHIDORI'); await p.keyboard.press('p');
+    await mode(p, 'JUTSU_CHIDORI'); await sound(p, 'chidori'); await p.keyboard.press('p');
     await mode(p, 'IDLE');
   },
   async 'fireball at 6 fps'() {
     const p = await open('fireball', { fps: 6 });
     for (const k of ['6', '8', '9', '=', '7', '3']) await p.keyboard.press(k);
     await mode(p, 'FIREBALL_READY', 14000); await p.keyboard.press('m');
-    await mode(p, 'JUTSU_FIREBALL'); await p.keyboard.press('m');
+    await mode(p, 'JUTSU_FIREBALL'); await sound(p, 'fireball'); await p.keyboard.press('m');
     await mode(p, 'IDLE');
   },
   async 'rasengan and shadow clones'() {
     const p = await open('naruto', { character: 'naruto' });
     await p.keyboard.press('g'); await mode(p, 'RASENGAN_ARMED');
-    await p.keyboard.press('p'); await mode(p, 'JUTSU_RASENGAN');
+    await p.keyboard.press('p'); await mode(p, 'JUTSU_RASENGAN'); await sound(p, 'rasengan');
     await p.keyboard.press('p'); await mode(p, 'IDLE');
     await p.keyboard.press('k'); await mode(p, 'JUTSU_SHADOW_CLONE');
     await p.keyboard.press('g'); await mode(p, 'IDLE');
+    await sound(p, '');
+  },
+  async 'sound stops when the picture does'() {
+    const p = await open('silence');
+    const missing = await p.evaluate(() => ['activation', 'clone_pop', 'kage_bunshin_no_jutsu', 'sharingan', 'chidori', 'rasengan', 'fireball'].filter(n => !window.__naruto.fx._sounds[n]));
+    if (missing.length) throw new Error(`sounds not loaded: ${missing}`);
+    for (const k of ['2', '4', '9']) await p.keyboard.press(k);
+    await mode(p, 'CHIDORI_READY'); await p.keyboard.press('p'); await sound(p, 'chidori');
+    await p.evaluate(() => { window.__naruto.fx.render = () => {}; });
+    await sound(p, '');
   },
   async 'abandoned sequence frees the menu'() {
     const p = await open('abandon');
     await p.keyboard.press('2'); await mode(p, 'SEQUENCE');
-    await mode(p, 'IDLE', 9000);
+    await mode(p, 'IDLE', 12000);
     await p.keyboard.press('c'); await mode(p, 'CAROUSEL', 3000);
   },
   async 'repeated drawing failure is reported'() {

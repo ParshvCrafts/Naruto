@@ -2,12 +2,12 @@
 //
 // Tiger (2) and Ram (7) are the same hand shape; in Ram the left hand sits higher. The network
 // gets each hand re-centred on its own wrist, so that offset is erased before it ever sees the
-// frame: it can say "Tiger or Ram" but not which, and it is often confidently wrong (3 of 5
-// Tiger recordings came back as Ram at ≥ 0.97). So for this pair geometry always decides, and the
+// frame: it can say "Tiger or Ram" but not which, and it is often confidently wrong (all 5
+// Ram recordings come back as Tiger at ≥ 0.96). So for this pair geometry always decides, and the
 // confidence is the network's total belief in the pair.
 //
 // If neither index finger points up it cannot be either of them, so the network's next best
-// guess is used (it mistook Serpent for Ram about half the time on recordings it had not seen).
+// guess is used.
 //
 // Serpent (5) and Dragon (4) differ in shape, which the network does see. Rules only step in
 // when it is unsure (confidence < CONF_PASSTHROUGH):
