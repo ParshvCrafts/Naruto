@@ -3,102 +3,92 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Naruto Jutsu — Trainer</title>
-  <link rel="icon" href="data:,">  <!-- no favicon request (keeps the console 404-free) -->
-  <link rel="stylesheet" href="trainer.css">
+  <title>Seal trainer: Naruto Jutsu</title>
+  <meta name="description" content="Record the hand seals with your own hands and train the recogniser in your browser. Nothing is uploaded.">
+  <meta name="theme-color" content="#12100f">
+  <link rel="icon" href="../assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="trainer.css?v=2">
 </head>
 <body>
-  <div class="container">
-    <h1>Hand Sign Trainer</h1>
-    <p class="subtitle">Collect samples for all 14 signs, then train and export your model.</p>
+  <header>
+    <h1>Seal trainer</h1>
+    <p>Record each seal with your own hands, then train the app to read them. Everything stays on this computer. <a href="../app/">Open the app</a></p>
+  </header>
 
-    <!-- Camera -->
-    <div class="video-wrap">
-      <video id="video" autoplay playsinline></video>
-      <canvas id="canvas"></canvas>
-      <div id="rec-badge" class="rec-badge hidden">● REC</div>
-      <div id="countdown" class="countdown hidden"></div>
-      <button id="btn-rec" class="rec-overlay-btn">R &nbsp; Record Sign</button>
-    </div>
-
-    <!-- Step 1: Sign selection -->
-    <section class="section">
-      <h2>1. Select Sign & Record</h2>
-      <details class="tips-panel">
-        <summary>Recording Tips (read before collecting data)</summary>
-        <div class="tips-content">
-          <p><strong>Setup:</strong> Stand 50–70 cm from camera. Both hands fully visible in frame.</p>
-          <p><strong>During recording:</strong> Slowly drift hands ±5 cm left/right/up/down while holding the sign. This builds position robustness into the model.</p>
-          <ul>
-            <li><strong>Tiger (2):</strong> Both index fingers pointing straight up at the same height.</li>
-            <li><strong>Ram (7):</strong> Left index visibly lower than right index. Pick one convention and stay consistent across all Ram recordings.</li>
-            <li><strong>Serpent (5):</strong> Fingers interlaced, pointing downward.</li>
-            <li><strong>Dragon (4):</strong> Knuckles interlaced, thumbs tucked. Stand slightly farther from camera.</li>
-            <li><strong>None (13):</strong> Record 300+ samples across 3–4 separate takes:
-              <br>Take 1 — Both hands relaxed at sides or on desk
-              <br>Take 2 — One hand only in frame
-              <br>Take 3 — Casual gestures: pointing, waving, typing motion
-              <br>Take 4 — Hands partially out of frame
-            </li>
-          </ul>
-        </div>
-      </details>
-      <!-- Reference panel — shows selected sign image + cue -->
+  <main class="container">
+    <div class="stage">
+      <div class="video-wrap">
+        <video id="video" autoplay playsinline muted></video>
+        <canvas id="canvas"></canvas>
+        <div id="rec-badge" class="rec-badge hidden">Recording</div>
+        <div id="countdown" class="countdown hidden" role="status"></div>
+      </div>
+      <button type="button" id="btn-rec" class="btn main">Record this seal (R)</button>
       <div id="sign-ref" class="sign-ref">
-        <div class="sign-ref-placeholder">
-          <span>← Select a sign below to see the reference</span>
-        </div>
+        <p class="sign-ref-placeholder">Pick a seal to record.</p>
         <div class="sign-ref-content hidden">
-          <img id="sign-ref-img" src="" alt="">
-          <div class="sign-ref-info">
+          <img id="sign-ref-img" alt="">
+          <div>
             <div class="sign-ref-name" id="sign-ref-name"></div>
             <div class="sign-ref-label" id="sign-ref-label"></div>
-            <div class="sign-ref-hint">Form this hand shape, then click <strong>Record Sign</strong></div>
           </div>
         </div>
       </div>
-      <div id="sign-grid" class="sign-grid">
-        <!-- Populated by trainer.js -->
-      </div>
-    </section>
+    </div>
 
-    <!-- Step 2: Train -->
-    <section class="section">
-      <h2>2. Train Model</h2>
+    <div>
+      <section class="section">
+        <h2>1. Record</h2>
+        <details class="tips-panel">
+          <summary>How to record good samples</summary>
+          <div class="tips-content">
+            <p>Sit 50 to 70 cm from the camera with both hands in the picture. While it records, drift your hands slowly by about 5 cm in every direction.</p>
+            <ul>
+              <li><strong>Tiger:</strong> both index fingers straight up, at the same height.</li>
+              <li><strong>Ram:</strong> left index finger clearly lower than the right. Do it the same way in every take.</li>
+              <li><strong>Serpent:</strong> fingers interlaced.</li>
+              <li><strong>Dragon:</strong> knuckles interlaced, thumbs tucked, a little farther from the camera.</li>
+              <li><strong>No seal:</strong> at least 300 samples in several takes: hands resting, one hand only, pointing and waving, hands half out of the picture.</li>
+            </ul>
+          </div>
+        </details>
+        <div id="sign-grid" class="sign-grid"></div>
+      </section>
 
-      <div class="train-mode-group">
-        <label class="train-mode-option">
-          <input type="radio" name="train-mode" value="new" checked>
-          <span class="train-mode-label">Train New Model</span>
-          <span class="train-mode-hint">Uses only current session data</span>
-        </label>
-        <label class="train-mode-option">
-          <input type="radio" name="train-mode" value="finetune">
-          <span class="train-mode-label">Fine-Tune (Combine Data)</span>
-          <span class="train-mode-hint">Import your old data JSON first, then train on all combined samples</span>
-        </label>
-      </div>
+      <section class="section">
+        <h2>2. Train</h2>
+        <div class="train-mode-group" role="radiogroup" aria-label="What to train on">
+          <label class="train-mode-option">
+            <input type="radio" name="train-mode" value="new" checked>
+            <span class="train-mode-label">Start fresh</span>
+            <span class="train-mode-hint">Only what is recorded here</span>
+          </label>
+          <label class="train-mode-option">
+            <input type="radio" name="train-mode" value="finetune">
+            <span class="train-mode-label">Add to older data</span>
+            <span class="train-mode-hint">Import your saved samples first</span>
+          </label>
+        </div>
+        <p id="train-status" class="status" role="status">Record at least 150 samples of every seal, and 300 without one.</p>
+        <div class="conf-bar-wrap">
+          <div class="conf-bar"><div id="conf-fill" class="conf-fill"></div></div>
+          <span id="conf-label">0%</span>
+        </div>
+        <button type="button" id="btn-train" class="btn main" disabled>Train</button>
+      </section>
 
-      <p id="train-status" class="status">Collect ≥150 samples per sign (300 for None), then train.</p>
-      <div class="conf-bar-wrap">
-        <div class="conf-bar"><div id="conf-fill" class="conf-fill"></div></div>
-        <span id="conf-label">0%</span>
-      </div>
-      <button id="btn-train" class="btn-primary" disabled>Train Model (100 epochs)</button>
-    </section>
-
-    <!-- Step 3: Export -->
-    <section class="section">
-      <h2>3. Save Model</h2>
-      <div class="btn-row">
-        <button id="btn-save-model" class="btn-primary" disabled>Save Model</button>
-        <button id="btn-export-data" class="btn-secondary">Export Data (.json)</button>
-        <button id="btn-import-data" class="btn-secondary">Import Data</button>
-        <button id="btn-clear" class="btn-danger">Clear All</button>
-      </div>
-      <input type="file" id="import-input" accept=".json" hidden>
-    </section>
-  </div>
+      <section class="section">
+        <h2>3. Save</h2>
+        <div class="btn-row">
+          <button type="button" id="btn-save-model" class="btn main" disabled>Save the model</button>
+          <button type="button" id="btn-export-data" class="btn">Export samples</button>
+          <button type="button" id="btn-import-data" class="btn">Import samples</button>
+          <button type="button" id="btn-clear" class="btn">Delete all samples</button>
+        </div>
+        <input type="file" id="import-input" accept=".json" hidden>
+      </section>
+    </div>
+  </main>
 
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js"></script>

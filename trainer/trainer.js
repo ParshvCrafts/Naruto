@@ -52,20 +52,20 @@ async function dbClear(db) {
 
 // --- Sign definitions ---
 const SIGNS = [
-  { id: 0,  name: 'Ne',      label: 'Rat',          img: 'rat.webp'          },
-  { id: 1,  name: 'Ushi',    label: 'Ox',           img: 'ox.webp'           },
-  { id: 2,  name: 'Tora',    label: 'Tiger',        img: 'tiger.webp'        },
-  { id: 3,  name: 'U',       label: 'Hare',         img: 'hare.webp'         },
-  { id: 4,  name: 'Tatsu',   label: 'Dragon',       img: 'dragon.webp'       },
-  { id: 5,  name: 'Mi',      label: 'Serpent',      img: 'serpent.webp'      },
-  { id: 6,  name: 'Uma',     label: 'Horse',        img: 'horse.webp'        },
-  { id: 7,  name: 'Hitsuji', label: 'Ram',          img: 'ram.webp'          },
-  { id: 8,  name: 'Saru',    label: 'Monkey',       img: 'monkey.webp'       },
-  { id: 9,  name: 'Tori',    label: 'Bird',         img: 'bird.webp'         },
-  { id: 10, name: 'Inu',     label: 'Dog',          img: 'dog.webp'          },
-  { id: 11, name: 'I',       label: 'Boar',         img: 'boar.webp'         },
-  { id: 12, name: 'Kage',    label: 'Shadow Clone', img: 'shadow_clone.webp' },
-  { id: 13, name: 'None',    label: 'Neutral',      img: null               },
+  { id: 0,  label: 'Rat',          img: 'rat.webp'          },
+  { id: 1,  label: 'Ox',           img: 'ox.webp'           },
+  { id: 2,  label: 'Tiger',        img: 'tiger.webp'        },
+  { id: 3,  label: 'Hare',         img: 'hare.webp'         },
+  { id: 4,  label: 'Dragon',       img: 'dragon.webp'       },
+  { id: 5,  label: 'Serpent',      img: 'serpent.webp'      },
+  { id: 6,  label: 'Horse',        img: 'horse.webp'        },
+  { id: 7,  label: 'Ram',          img: 'ram.webp'          },
+  { id: 8,  label: 'Monkey',       img: 'monkey.webp'       },
+  { id: 9,  label: 'Bird',         img: 'bird.webp'         },
+  { id: 10, label: 'Dog',          img: 'dog.webp'          },
+  { id: 11, label: 'Boar',         img: 'boar.webp'         },
+  { id: 12, label: 'Shadow Clone', img: 'shadow_clone.webp' },
+  { id: 13, label: 'No seal',      img: null               },
 ];
 
 const MIN_SAMPLES      = 150;  // minimum samples per sign class before training unlocks
@@ -128,7 +128,7 @@ function extract(right, left) {
 
 /** Returns true if this frame is suitable for collection.
  *  Signs 0-12 require both hands detected.
- *  None (13) accepts any frame � user may have hands off-screen intentionally. */
+ *  None (13) accepts any frame: the user may have hands off-screen intentionally. */
 function shouldCollect(classId, results) {
   if (classId === 13) return true;
   return !!(results.rightHandLandmarks && results.leftHandLandmarks);
@@ -147,7 +147,7 @@ const RECORD_MS    = 4000;
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
 async function startRecording() {
-  if (selectedSign === null) { alert('Select a sign first'); return; }
+  if (selectedSign === null) { setStatus('Pick a seal first.'); return; }
   if (isRecording) return;
   isRecording = true;  // set immediately — prevents re-entrant countdown
   recSign = selectedSign;
@@ -179,7 +179,7 @@ async function startRecording() {
   updateAllCounts();
   const got = samples[recSign].length - before;
   setStatus(got ? `Recorded ${got} frames for ${SIGNS[recSign].label}.`
-                : `No frames captured for ${SIGNS[recSign].label} — are both hands in view?`);
+                : `Nothing recorded for ${SIGNS[recSign].label}. Are both hands in the picture?`);
   console.log(`[trainer] take: +${got} samples for sign ${recSign}`);
 }
 
@@ -248,15 +248,13 @@ function onResults(results) {
 // --- Sign grid ---
 const grid = document.getElementById('sign-grid');
 SIGNS.forEach(sign => {
-  const card = document.createElement('div');
+  const card = document.createElement('button');
+  card.type = 'button';
   card.className  = 'sign-card';
   card.dataset.id = sign.id;
-  const imgSrc = sign.img ? `../assets/signs/${sign.img}` : '';
-  card.innerHTML  = `
-    <img src="${imgSrc}" alt="${sign.label}" onerror="this.style.visibility='hidden'">
-    <div class="sign-name">${sign.name} (${sign.label})</div>
-    <div class="sign-count" id="count-${sign.id}">0</div>
-  `;
+  card.innerHTML  = `${sign.img ? `<img src="../assets/signs/${sign.img}" alt="">` : ''}
+    <div class="sign-name">${sign.label}</div>
+    <div class="sign-count" id="count-${sign.id}">0</div>`;
   card.addEventListener('click', () => selectSign(sign.id));
   grid.appendChild(card);
 });
@@ -270,28 +268,20 @@ const refLabel       = document.getElementById('sign-ref-label');
 
 function selectSign(id) {
   selectedSign = id;
-  document.querySelectorAll('.sign-card').forEach(c => c.classList.remove('selected'));
-  document.querySelector(`.sign-card[data-id="${id}"]`).classList.add('selected');
+  document.querySelectorAll('.sign-card').forEach(c => {
+    c.classList.toggle('selected', +c.dataset.id === id);
+    c.setAttribute('aria-pressed', String(+c.dataset.id === id));
+  });
 
-  // Update reference panel
   const sign = SIGNS[id];
-  if (sign.img) {
-    refImg.src   = `../assets/signs/${sign.img}`;
-    refImg.alt   = sign.label;
-    refName.textContent  = `${sign.name} — ${sign.label}`;
-    refLabel.textContent = `Class ID ${sign.id}  ·  Form this sign with both hands`;
-    refPlaceholder.classList.add('hidden');
-    refContent.classList.remove('hidden');
-  } else {
-    // Neutral — no reference image
-    refImg.src  = '';
-    refName.textContent  = `${sign.name} — ${sign.label}`;
-    refLabel.textContent = `Class ID ${sign.id}  ·  Target: 300+ samples. Record 4 takes: hands at sides, one hand only, casual gestures, hands partially off-screen.`;
-    refPlaceholder.classList.add('hidden');
-    refContent.classList.remove('hidden');
-  }
-
-  console.log(`[trainer] selected sign ${id}: ${sign.name}`);
+  refImg.hidden = !sign.img;
+  if (sign.img) refImg.src = `../assets/signs/${sign.img}`;
+  refName.textContent  = sign.label;
+  refLabel.textContent = !sign.img ? 'Hands resting, one hand only, pointing, hands half out of the picture. 300 samples or more.'
+    : 'Copy this, then press R. Three seconds to get ready, four to record.';
+  refPlaceholder.classList.add('hidden');
+  refContent.classList.remove('hidden');
+  console.log(`[trainer] selected sign ${id}: ${sign.label}`);
 }
 
 // --- TF.js model ---
@@ -326,9 +316,9 @@ async function trainModel() {
     // Fine-tune = train new BatchNorm model on ALL currently loaded samples (old + new combined).
     // Old samples should be imported via "Import Data" before clicking Train.
     // Note: new architecture (BatchNorm) is incompatible with old model weights — data union only.
-    statusEl.textContent = 'Fine-tune mode: training on all combined samples…';
+    statusEl.textContent = 'Training on all samples…';
   } else {
-    statusEl.textContent = 'Train new model: preparing data (3× augmentation)…';
+    statusEl.textContent = 'Preparing the samples…';
   }
 
   // Hold out the LAST 15% of each sign's recordings, then augment the TRAIN rows only
@@ -356,7 +346,7 @@ async function trainModel() {
           const acc = Math.round((logs.val_acc ?? logs.acc) * 100);
           fillEl.style.width  = `${acc}%`;
           labelEl.textContent = `${acc}%`;
-          statusEl.textContent = `Epoch ${epoch + 1}/100 — held-out accuracy (last 15% of each sign's takes): ${acc}%`;
+          statusEl.textContent = `Round ${epoch + 1} of 100. Reads ${acc}% of the samples it was not trained on.`;
         }
       }
     });
@@ -369,7 +359,7 @@ async function trainModel() {
     [xs, ys, xvs, yvs].forEach(t => t.dispose());
   }
 
-  statusEl.textContent = 'Training complete! Save the model.';
+  statusEl.textContent = 'Trained. Save the model next.';
   document.getElementById('btn-save-model').disabled = false;
   console.log('[trainer] training complete');
 }
@@ -409,14 +399,14 @@ function importData(file) {
     updateAllCounts();
     setStatus(`Imported ${r.added} samples from ${file.name}` +
       (r.dropped ? ` (${r.dropped} malformed skipped)` : '') +
-      (r.errors.length ? ` — ${r.errors.join('; ')}` : '') +
-      '. Note: importing the same file twice adds its samples twice.');
+      (r.errors.length ? `. ${r.errors.join('; ')}` : '') +
+      '. Importing the same file twice adds its samples twice.');
   };
   reader.readAsText(file);
 }
 
 function clearAll() {
-  if (!confirm('Clear ALL training data?')) return;
+  if (!confirm('Delete all recorded samples? This cannot be undone.')) return;
   samples = Object.fromEntries(SIGNS.map(s => [s.id, []]));
   if (db) dbClear(db).then(() => updateAllCounts());
   else updateAllCounts();
@@ -436,7 +426,7 @@ document.getElementById('btn-clear').addEventListener('click', clearAll);
 
 // --- Keyboard shortcut + Record button ---
 document.addEventListener('keydown', e => {
-  if (e.key === 'r' || e.key === 'R') startRecording();
+  if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat) startRecording();
 });
 document.getElementById('btn-rec').addEventListener('click', startRecording);
 
