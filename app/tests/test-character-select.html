@@ -79,7 +79,7 @@ const palm = x => G({ isLeftOpenPalm:true, leftHandX:x });
   cs._updatePalmSwipe(palm(0.50), 4020 + 601);// held past CONFIRM_MS → locks
   assert('C2: held 600ms locks character', cs._locked, true);
   assert('C3: confirmed char is set', cs.getSelectedCharacter() !== null, true);
-  assert('C4: lock burst timestamp set', cs._lockBurst > 0, true);
+  assert('C4: time of the choice is kept', cs._lockedAt > 0, true);
 }
 
 // ── Movement cancels an in-progress confirm ───────────────────────────────────
@@ -128,6 +128,22 @@ const lindex = x => G({ isLeftIndexPoint:true, leftHandX:x });
   cs._updateIndexSwipe(lindex(0.90), 5000);
   cs._updateIndexSwipe(palm(0.50), 5100);       // palm → resets swipe, starts confirm
   assert('FS5: palm after index starts confirm', cs._confirming, true);
+}
+
+// ── After a choice the menu closes by itself; clicking works too ────────────────
+{
+  const cs = new CharacterSelect();
+  for (let i = 0; i < 4; i++) cs.update(fist);
+  cs._confirm('sasuke');
+  cs.update(none);
+  assert('K1: the choice stays on screen for a moment', [cs.view().open, cs.view().id, cs.view().ratio].join(), 'true,sasuke,1');
+  cs._lockedAt -= 2000; cs.update(none);
+  assert('K2: then the menu closes without another gesture', cs.view().open, false);
+  cs._closedAt = 0; cs.update(none);
+  assert('K3: and is really gone', cs.isActive(), false);
+  cs._reopenAfter = 0; cs.handleKey('c'); cs.choose('naruto');
+  assert('K4: a click chooses and closes', [cs.getSelectedCharacter(), cs.view().open].join(), 'naruto,false');
+  cs.choose('someone'); assert('K5: unknown names are ignored', cs.getSelectedCharacter(), 'naruto');
 }
 
 out.push(`\n─────\n${passed} passed, ${failed} failed`);

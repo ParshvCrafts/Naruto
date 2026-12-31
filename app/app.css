@@ -1,202 +1,245 @@
+/* One idea: flat slabs cut on the same slant, in the ninja's own colour. Opaque, so text reads over any room.
+   --u is the design unit: 1 px on a 1440 x 810 window, growing and shrinking with the window. */
+@font-face { font-family: 'Dela Gothic One'; src: url(fonts/dela-gothic-one.woff2) format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'M PLUS 1'; src: url(fonts/m-plus-1.woff2) format('woff2'); font-weight: 500 900; font-display: swap; }
+
+:root {
+  color-scheme: dark;
+  --ink: #12100f;
+  --plate: #1b1510;        /* the background the seal pictures were drawn on */
+  --orange: #ff6b00;
+  --violet: #b99cff;
+  --red: #d92316;
+  --main: var(--orange);   /* the current ninja's colour */
+  --slant: -9deg;
+  --u: clamp(0.74px, min(100vw / 1440, 100vh / 810), 2px);
+  --text: max(16px, 18 * var(--u));
+  --out: cubic-bezier(0.16, 1, 0.3, 1);
+  --in: cubic-bezier(0.5, 0, 0.9, 0.4);
+}
+body[data-ninja='sasuke'] { --main: var(--violet); }
+
 * { box-sizing: border-box; margin: 0; padding: 0; }
-html, body { width: 100%; height: 100%; background: #000; overflow: hidden; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: var(--ink); }
+body { font: 700 var(--text)/1.35 'M PLUS 1', system-ui, sans-serif; color: #fff; -webkit-font-smoothing: antialiased; }
+::selection { background: #fff; color: var(--ink); }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; touch-action: manipulation; }
+img { display: block; }
+kbd { display: inline-block; min-width: 1.7em; padding: 0 0.4em; border: 2px solid currentColor; border-radius: 3px; font: 800 0.86em/1.5 'M PLUS 1', sans-serif; text-align: center; }
+[hidden] { display: none !important; }
+.sprite { position: absolute; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+:focus-visible { outline: 3px solid #fff; outline-offset: 3px; box-shadow: 0 0 0 3px var(--ink), 0 0 0 9px var(--ink); }
+h2, h3, .g-seal, .g-cast, .g-ready { font-family: 'Dela Gothic One', 'M PLUS 1', sans-serif; font-weight: 400; text-transform: uppercase; line-height: 1.04; }
 
-.app-container {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  width: 100vw;
-  height: 100vh;
-}
+/* A slab: the box is slanted, its content is not. */
+.slab { position: relative; isolation: isolate; }
+.slab::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--main); transform: skewX(var(--slant)); }
+.slab { color: var(--ink); }
+.slab.ink { color: #fff; }
+.slab.ink::before { background: var(--ink); }
+.btn { padding: 0.75em 1.5em; color: var(--ink); font-weight: 800; position: relative; isolation: isolate; }
+.btn::before { content: ''; position: absolute; inset: 0; z-index: -1; background: #fff; transform: skewX(var(--slant)); transition: background-color 140ms; }
+.btn:hover::before { background: var(--main); }
+.link { padding: 0.7em 0; font-weight: 800; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.3em; }
+.link:hover { text-decoration-thickness: 4px; }
 
-.canvas-wrap {
-  position: relative;
-  /* --ar = real camera width/height, set from JS on loadedmetadata (S12/§E).
-     The wrapper letterboxes to the true camera aspect, so canvas px ↔ CSS px is a
-     pure uniform scale — no crop, no stretch. Defaults to 16:9 before metadata. */
-  --ar: calc(16 / 9);
-  width:  min(100vw, calc(100vh * var(--ar)));
-  height: min(100vh, calc(100vw / var(--ar)));
-}
+/* ── The picture. --ar is the camera's real shape, set by app.js, so nothing is cropped or stretched. */
+main { position: absolute; inset: 0; }
+.stage { position: absolute; inset: 0; display: grid; place-items: center; }
+.canvas-wrap { --ar: calc(16 / 9); position: relative; width: min(100vw, 100vh * var(--ar)); height: min(100vh, 100vw / var(--ar)); background: var(--plate); }
+video, #canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+video { object-fit: contain; transform: scaleX(-1); }   /* mirrored like the canvas: this is what shows until the first tracked frame */
 
-/* Cinematic vignette — frames the edges without clipping content */
-.canvas-wrap::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  box-shadow: inset 0 0 180px rgba(0, 0, 0, 0.55);
-  pointer-events: none;
-  z-index: 3;
-}
+/* ── The guide. Everything lives on the left: hands sit in the bottom middle, effects happen on the right. */
+#hud { --x: calc(44 * var(--u)); position: absolute; inset: 0; pointer-events: none; }
+#hud > *, .g-title > * { pointer-events: auto; }
+#hud > * { position: absolute; left: 0; transition: transform 200ms var(--in), visibility 0s 200ms; transform: translateX(-110%); visibility: hidden; }
+#hud[data-phase='learn'] :is(.g-title, .g-pic, .g-seal, .g-hint, .g-steps),
+#hud[data-phase='ready'] :is(.g-title, .g-pic, .g-ready),
+#hud[data-phase='cast'] .g-end,
+#hud[data-phase='cast'][data-title] .g-cast { transform: none; visibility: visible; transition: transform 380ms var(--out), visibility 0s; }
+#hud[data-leaving] .g-end { transform: translateX(-110%); visibility: hidden; transition: transform 200ms var(--in), visibility 0s 200ms; }
+#hud .slab::before { left: calc(-60 * var(--u)); }     /* runs off the edge of the window */
 
-video, #canvas, #hud-canvas {
-  position: absolute;
-  top: 0; left: 0;
-  width: 100%; height: 100%;
-}
-/* Wrapper aspect now equals camera aspect exactly → 100%×100% fills with no crop.
-   object-fit:contain is a harmless safety net if a device reports odd dims. */
-/* Mirrored like the canvas above it: the bare video is what shows until the first tracked frame. */
-video       { z-index: 0; object-fit: contain; transform: scaleX(-1); }
-#canvas     { z-index: 1; }
-#hud-canvas { z-index: 2; pointer-events: none; }
+.g-title { top: calc(40 * var(--u)); display: flex; align-items: center; gap: calc(14 * var(--u)); }
+.g-title h2 { padding: calc(14 * var(--u)) calc(30 * var(--u)) calc(15 * var(--u)) var(--x); font-size: calc(36 * var(--u)); }
+#g-others { display: flex; }
+#g-others button { position: relative; isolation: isolate; min-height: 44px; padding: 0 1.1em; font-weight: 800; color: #fff; }
+#hud #g-others button::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--ink); transform: skewX(var(--slant)); }
+#g-others button:hover::before { background: #3a332f; }
 
-/* ── Controls bar ────────────────────────────────────────────────────────── */
-.controls {
-  position: absolute;
-  bottom: 0; left: 0; right: 0;
-  z-index: 10;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 10px 20px;
-  background: rgba(0, 0, 0, 0.52);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border-top: 1px solid rgba(255, 107, 0, 0.22);
-  color: #ccc;
-  transition: opacity 0.4s ease, transform 0.4s ease;
-}
+.g-pic { top: calc(112 * var(--u)); width: calc(330 * var(--u)); height: calc(304 * var(--u)); isolation: isolate; }
+.g-pic::before, .g-pic::after { content: ''; position: absolute; z-index: -1; transform: skewX(var(--slant)); }
+.g-pic::before { inset: 0 0 0 calc(-60 * var(--u)); background: var(--main); }
+.g-pic::after { inset: calc(12 * var(--u)) calc(12 * var(--u)) calc(12 * var(--u)) calc(-60 * var(--u)); background: var(--plate); }
+.g-pic img { width: calc(276 * var(--u)); height: calc(276 * var(--u)); margin: calc(14 * var(--u)) 0 0 calc(18 * var(--u)); }
+.g-pic img.swap { animation: swap 260ms var(--out); }
+@keyframes swap { from { transform: translateX(-18%); opacity: 0; } }
 
-/* Demo mode: slide controls off-screen for clean recording */
-body.demo-mode .controls {
-  opacity: 0;
-  transform: translateY(100%);
-  pointer-events: none;
-}
+/* The seal's name is the meter: white runs through it while the seal is held. */
+.g-seal { top: calc(424 * var(--u)); width: calc(372 * var(--u)); height: calc(88 * var(--u)); font-size: calc(52 * var(--u)); }
+.g-seal::before { content: ''; position: absolute; inset: 0; left: calc(-60 * var(--u)); background: var(--ink); transform: skewX(var(--slant)); }
+.g-seal span { position: absolute; inset: 0; display: flex; align-items: center; padding-left: var(--x); white-space: nowrap; }
+.g-seal.long { font-size: calc(36 * var(--u)); }
+#g-fill { color: var(--ink); background: #fff; clip-path: polygon(0 0, var(--a, 0%) 0, var(--b, 0%) 100%, 0 100%); transition: clip-path 90ms linear; }
 
-/* Primary button (record) */
-.ctrl-btn {
-  background: #ff6b00;
-  color: #fff;
-  border: none;
-  padding: 7px 15px;
-  border-radius: 6px;
-  cursor: pointer;
-  font-size: 0.84rem;
-  font-weight: 600;
-  letter-spacing: 0.3px;
-  transition: background 0.18s;
-  white-space: nowrap;
-}
-.ctrl-btn:hover { background: #e55d00; }
+.g-hint { top: calc(520 * var(--u)); max-width: calc(460 * var(--u)); padding: calc(9 * var(--u)) calc(26 * var(--u)) calc(10 * var(--u)) var(--x); }
 
-/* Ghost button (demo, fullscreen) */
-.ctrl-btn-ghost {
-  background: transparent;
-  color: #aaa;
-  border: 1px solid rgba(255, 107, 0, 0.32);
-  padding: 7px 13px;
-  border-radius: 6px;
-  cursor: pointer;
-  font-size: 0.8rem;
-  transition: background 0.18s, color 0.18s, border-color 0.18s;
-  white-space: nowrap;
-}
-.ctrl-btn-ghost:hover {
-  background: rgba(255, 107, 0, 0.12);
-  color: #fff;
-  border-color: rgba(255, 107, 0, 0.6);
-}
+.g-steps { bottom: 0; display: flex; gap: calc(6 * var(--u)); list-style: none; padding-left: calc(8 * var(--u)); }
+.g-steps[data-n='1'] { display: none; }
+.g-steps li { position: relative; isolation: isolate; display: flex; align-items: center; gap: calc(8 * var(--u)); width: calc(144 * var(--u)); height: calc(60 * var(--u)); padding-left: calc(12 * var(--u)); font-size: max(14px, 17 * var(--u)); font-weight: 800; }
+.g-steps li::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--ink); transform: skewX(var(--slant)); }
+.g-steps img { width: calc(44 * var(--u)); height: calc(44 * var(--u)); }
+.g-steps .now { color: var(--ink); }
+.g-steps .now::before { background: #fff; }
+.g-steps .done { color: var(--ink); }
+.g-steps .done::before { background: var(--main); animation: land 320ms var(--out) backwards; }
+@keyframes land { from { transform: skewX(var(--slant)) translateY(100%); } }
 
-.ctrl-label {
-  color: #bbb;
-  font-size: 0.84rem;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
+.g-ready { bottom: calc(48 * var(--u)); padding: calc(22 * var(--u)) calc(44 * var(--u)) calc(30 * var(--u)) var(--x); font-size: calc(50 * var(--u)); text-align: left; display: flex; align-items: center; gap: calc(24 * var(--u)); }
+.g-ready span { max-width: 8.4em; }
+.g-ready kbd { font-size: 0.6em; }
+.g-ready i { position: absolute; left: 0; right: 0; bottom: calc(10 * var(--u)); height: calc(8 * var(--u)); margin: 0 calc(34 * var(--u)) 0 var(--x); background: var(--ink); transform-origin: left; }
+#hud[data-phase='ready'] .g-ready i { animation: left var(--ready, 10s) linear forwards; }
+@keyframes left { to { transform: scaleX(0); } }
 
-.ctrl-select {
-  background: rgba(12, 12, 20, 0.88);
-  color: #ddd;
-  border: 1px solid rgba(255, 107, 0, 0.28);
-  padding: 5px 9px;
-  border-radius: 6px;
-  cursor: pointer;
-  font-size: 0.82rem;
-}
+.g-cast { bottom: calc(112 * var(--u)); padding: calc(12 * var(--u)) calc(40 * var(--u)) calc(16 * var(--u)) var(--x); font-size: calc(78 * var(--u)); white-space: nowrap; }
+.g-cast.long { font-size: calc(58 * var(--u)); }
+.g-end { bottom: calc(40 * var(--u)); min-height: 48px; padding: calc(8 * var(--u)) calc(28 * var(--u)) calc(9 * var(--u)) var(--x); display: flex; align-items: center; gap: calc(14 * var(--u)); text-align: left; }
+.g-end img { width: calc(64 * var(--u)); height: calc(64 * var(--u)); }
 
-.status-text {
-  color: #aaa;
-  font-size: 0.8rem;
-  font-family: monospace;
-  margin-left: auto;
-}
+/* ── Buttons, top right ── */
+.controls { position: absolute; top: calc(30 * var(--u)); right: calc(30 * var(--u)); display: flex; gap: 6px; transition: transform 220ms var(--in), opacity 220ms; }
+.ctrl { position: relative; isolation: isolate; display: flex; align-items: center; justify-content: center; gap: 9px; min-width: 48px; height: 48px; font-size: 16px; font-weight: 800; }
+.ctrl::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--ink); transform: skewX(var(--slant)); transition: background-color 140ms; }
+.ctrl:hover::before { background: #3a332f; }
+.ctrl.wide { padding: 0 18px; font-variant-numeric: tabular-nums; }
+.ctrl svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ctrl.ninja { min-width: 60px; overflow: clip; }
+.ctrl.ninja::before, .ctrl.ninja:hover::before { background: var(--main); }
+.ctrl.ninja img { width: 60px; height: 48px; object-fit: cover; object-position: 50% 12%; }
+body[data-ninja='naruto'] .ctrl.ninja img { object-position: 42% 14%; scale: 1.25; }
+.recording::before, .recording:hover::before { background: var(--red); }
+body.demo-mode .controls { transform: translateY(-160%); opacity: 0; visibility: hidden; }
+body.cursor-hidden, body.cursor-hidden * { cursor: none !important; }
+#demo-hint { position: absolute; right: calc(40 * var(--u)); top: calc(34 * var(--u)); padding: 10px 22px; opacity: 0; visibility: hidden; }
+body.demo-mode #demo-hint { visibility: visible; animation: note 3s linear; }
+@keyframes note { 0%, 80% { opacity: 1; } to { opacity: 0; } }
+#debug-strip { position: absolute; left: 50%; top: 4px; translate: -50%; padding: 4px 12px; background: var(--ink); font: 600 14px/1.4 ui-monospace, monospace; white-space: pre; }
+/* Cinema bars: over the picture, under the guide. Recorded too (clip-hud.js). */
+.canvas-wrap::before, .canvas-wrap::after { content: ''; position: absolute; left: 0; right: 0; z-index: 1; height: 0; background: #000; transition: height 300ms var(--out); }
+.canvas-wrap::before { top: 0; } .canvas-wrap::after { bottom: 0; }
+body.letterbox .canvas-wrap::before, body.letterbox .canvas-wrap::after { height: max(0%, (100% - 100% * var(--ar) / 2.39) / 2); }
 
-/* Tiny exit hint visible only in demo mode, bottom-right */
-body.demo-mode #demo-hint {
-  display: block;
-}
-#demo-hint {
-  display: none;
-  position: fixed;
-  bottom: 10px;
-  right: 14px;
-  z-index: 20;
-  font-family: monospace;
-  font-size: 0.68rem;
-  color: rgba(255, 107, 0, 0.38);
-  pointer-events: none;
-  letter-spacing: 0.5px;
-}
+/* ── Changing ninja: one on each side, you in the middle ── */
+#menu { position: absolute; inset: 0; overflow: hidden; visibility: hidden; transition: visibility 0s 220ms; }
+#menu.open { visibility: visible; transition: none; }
+#menu h2 { position: absolute; z-index: 2; left: 0; top: calc(40 * var(--u)); padding: calc(14 * var(--u)) calc(30 * var(--u)) calc(15 * var(--u)) calc(44 * var(--u)); font-size: calc(34 * var(--u)); }
+#menu h2::before { left: calc(-60 * var(--u)); }
+.m-side { position: absolute; top: 0; bottom: 0; width: 25%; isolation: isolate; transition: transform 220ms var(--in), width 300ms var(--out), filter 200ms; }
+.m-side::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--main); transform: skewX(var(--slant)); }
+.m-side.naruto { --main: var(--orange); left: 0; transform: translateX(-130%); }
+.m-side.naruto::before { left: -50vw; }
+.m-side.sasuke { --main: var(--violet); right: 0; transform: translateX(130%); }
+.m-side.sasuke::before { right: -50vw; }
+#menu.open .m-side { transform: none; transition: transform 320ms var(--out), width 300ms var(--out), filter 200ms; }
+.m-side:not(.on) { width: 18%; filter: brightness(0.62) saturate(0.7); }
+.m-side:not(.on):hover { filter: none; }
+.m-side img { position: absolute; bottom: 0; width: auto; height: min(74%, 34vw); max-width: none; }
+.m-side.naruto img { left: calc(-40 * var(--u)); }
+.m-side.sasuke img { right: calc(-50 * var(--u)); height: min(84%, 42vw); }
+.m-side span { position: absolute; bottom: calc(48 * var(--u)); padding: calc(10 * var(--u)) calc(24 * var(--u)) calc(16 * var(--u)); font: 400 calc(36 * var(--u))/1.1 'Dela Gothic One', sans-serif; text-transform: uppercase; }
+.m-side.naruto span { left: calc(34 * var(--u)); } .m-side.sasuke span { right: calc(34 * var(--u)); }
+.m-side i { position: absolute; left: 0; right: 0; bottom: 0; height: calc(7 * var(--u)); background: #fff; transform-origin: left; transform: skewX(var(--slant)) scaleX(var(--hold, 0)); }
+.m-how { position: absolute; left: 50%; bottom: 0; translate: -50%; display: flex; gap: calc(26 * var(--u)); padding: calc(8 * var(--u)) calc(30 * var(--u)); transform: translateY(110%); transition: transform 220ms var(--in); font-size: max(15px, 17 * var(--u)); }
+#menu.open .m-how { transform: none; transition: transform 320ms var(--out); }
+.m-how span { display: flex; align-items: center; gap: 8px; max-width: calc(210 * var(--u)); line-height: 1.25; }
+.m-how img { width: calc(64 * var(--u)); height: calc(64 * var(--u)); }
 
-/* ── Status overlay (S18): loading / offline / camera blocked or lost / no model ── */
-#status-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 5;             /* above the canvases (1, 2), below the controls bar (10) so buttons stay usable */
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  background: rgba(0, 0, 0, 0.62);
-}
-#status-overlay[hidden] { display: none; }
-.so-card {
-  max-width: 460px;
-  padding: 26px 30px;
-  border-radius: 14px;
-  background: rgba(14, 14, 22, 0.92);
-  border: 1px solid rgba(255, 107, 0, 0.45);
-  box-shadow: 0 0 32px rgba(255, 107, 0, 0.18);
-  color: #fff;
-  text-align: center;
-  font-family: system-ui, sans-serif;
-}
-#status-overlay[data-tone="error"] .so-card { border-color: rgba(248, 113, 113, 0.7); box-shadow: 0 0 32px rgba(248, 113, 113, 0.2); }
-#status-overlay[data-tone="warn"]  .so-card { border-color: rgba(250, 204, 21, 0.6);  box-shadow: 0 0 32px rgba(250, 204, 21, 0.15); }
-.so-title  { font-size: 1.15rem; font-weight: 700; margin-bottom: 8px; }
-.so-detail { font-size: 0.92rem; line-height: 1.45; color: #ddd; }
-.so-action { margin-top: 18px; }
-.so-spinner {
-  display: none;
-  width: 34px; height: 34px;
-  margin: 0 auto 14px;
-  border-radius: 50%;
-  border: 3px solid rgba(255, 107, 0, 0.25);
-  border-top-color: #ff6b00;
-  animation: so-spin 0.9s linear infinite;
-}
-#status-overlay.busy .so-spinner { display: block; }
-@keyframes so-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .so-spinner { animation-duration: 3s; } }
+/* ── First visit ── */
+#start { position: absolute; inset: 0; overflow: hidden; background: var(--orange); color: var(--ink); visibility: hidden; opacity: 0; transition: transform 420ms var(--in), visibility 0s 420ms, opacity 0s 420ms; transform: translateX(-104%); }
+body[data-screen='start'] #start { visibility: visible; opacity: 1; transform: none; transition: none; }
+#start::before { content: ''; position: absolute; top: 0; bottom: 0; left: 70%; right: -50%; background: var(--violet); transform: skewX(var(--slant)); }
+.s-copy { position: absolute; z-index: 2; left: calc(64 * var(--u)); top: 50%; translate: 0 -54%; width: calc(470 * var(--u)); }
+.s-copy h2 { font-size: calc(72 * var(--u)); }
+.s-copy p { margin: calc(26 * var(--u)) 0 calc(20 * var(--u)); font-size: max(17px, 21 * var(--u)); max-width: 21em; }
+.s-side { position: absolute; bottom: 0; height: 100%; }
+.s-side.naruto { left: 35%; width: 32%; } .s-side.sasuke { left: 69%; width: 31%; }
+.s-side img { position: absolute; bottom: 0; width: auto; max-width: none; transition: transform 300ms var(--out); transform-origin: 50% 100%; }
+.s-side.naruto img { left: calc(-10 * var(--u)); height: min(84%, 50vw); }
+.s-side.sasuke img { right: calc(-40 * var(--u)); height: min(94%, 56vw); }
+.s-side:hover img { transform: scale(1.03); }
+.s-side span { position: absolute; bottom: calc(44 * var(--u)); left: calc(56 * var(--u)); padding: calc(14 * var(--u)) calc(28 * var(--u)); text-align: left; white-space: nowrap; }
+.s-side.sasuke span { left: auto; right: calc(40 * var(--u)); }
+.s-side span b { display: block; font-size: 1.18em; font-weight: 900; }
+.s-side:hover .slab.ink::before { background: #3a332f; }
+.s-side:focus-visible { outline: none; box-shadow: none; }
+.s-side:focus-visible span { outline: 4px solid #fff; outline-offset: 4px; }
+body[data-screen='start'] :is(#hud, #controls, #menu) { visibility: hidden; }
 
-/* ── Recording (S19) ── */
-.ctrl-btn.recording { background: #c00; }
-#rec-badge {
-  position: fixed;
-  top: 12px;
-  left: 14px;
-  z-index: 20;
-  padding: 4px 10px;
-  border-radius: 6px;
-  background: rgba(0, 0, 0, 0.6);
-  color: #ff4d4d;
-  font: bold 0.85rem monospace;
-  pointer-events: none;
-}
-#rec-badge[hidden], body.demo-mode #rec-badge { display: none; }
+/* ── Loading and trouble. 'band' sits low over the picture; 'full' is for when there is no picture. ── */
+#status-overlay { position: absolute; inset: 0; pointer-events: none; }
+.so-card { position: absolute; pointer-events: auto; isolation: isolate; animation: slide 380ms var(--out); }
+.so-card::before { content: ''; position: absolute; inset: 0; z-index: -1; left: calc(-60 * var(--u)); background: var(--ink); transform: skewX(var(--slant)); }
+@keyframes slide { from { transform: translateX(-110%); } }
+.so-title { font-size: calc(34 * var(--u)); }
+.so-detail { margin-top: 0.5em; max-width: 31em; }
+.so-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 32px; margin: 1.2em 0 0 6px; }
+.so-actions:not(:has(> :not([hidden]))) { display: none; }
+[data-place='band'] .so-card { left: 0; bottom: calc(40 * var(--u)); max-width: min(94vw, 640 * var(--u)); padding: calc(24 * var(--u)) calc(48 * var(--u)) calc(28 * var(--u)) calc(44 * var(--u)); }
+[data-place='full'] { background: var(--ink); overflow: hidden; }
+[data-place='full']::before { content: ''; position: absolute; top: 0; bottom: 0; left: -20%; width: 38%; background: var(--main); transform: skewX(var(--slant)); }
+[data-place='full'] .so-card { left: 27%; top: 50%; translate: 0 -50%; max-width: 64%; }
+[data-place='full'] .so-title { font-size: calc(68 * var(--u)); }
+[data-place='full'] .so-detail { margin: 1.1em 0 1.6em; font-size: max(17px, 21 * var(--u)); }
+.so-bar { display: none; position: absolute; left: calc(-60 * var(--u)); right: 0; bottom: 0; height: calc(8 * var(--u)); overflow: hidden; transform: skewX(var(--slant)); }
+.busy .so-bar { display: block; }
+.so-bar::before { content: ''; position: absolute; inset: 0 60% 0 0; background: var(--main); animation: run 1.5s cubic-bezier(0.6, 0, 0.4, 1) infinite; }
+@keyframes run { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
 
-/* Demo mode v2 (S19): cursor hidden after a moment without movement */
-body.demo-mode.cursor-hidden, body.demo-mode.cursor-hidden * { cursor: none !important; }
+/* ── How it works ── */
+#help { position: fixed; inset: 0 0 0 auto; width: min(100vw, 620px); height: 100%; max-height: none; max-width: none; border: 0; padding: 40px 44px; background: var(--ink); color: #fff; font-size: 17px; font-weight: 600; overflow-y: auto; overscroll-behavior: contain; }
+#help[open] { animation: slide-r 320ms var(--out); }
+@keyframes slide-r { from { transform: translateX(100%); } }
+#help::backdrop { background: rgb(18 16 15 / 0.6); }
+#help form { position: absolute; right: 24px; top: 28px; }
+#help .ctrl::before { background: #3a332f; }
+#help h2 { font-size: 36px; margin-bottom: 14px; }
+#help h3 { font-size: 20px; margin: 34px 0 12px; }
+#help p { max-width: 32em; color: #e2dcd7; }
+.h-jutsu { margin-top: 28px; }
+.h-jutsu h3 { margin: 0 0 10px; }
+.h-jutsu ul { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; }
+.h-jutsu li { width: 82px; font-size: 14px; font-weight: 700; text-align: center; line-height: 1.25; }
+.h-jutsu li img { width: 82px; height: 82px; margin-bottom: 5px; background: var(--plate); }
+.h-jutsu li.cast img { outline: 3px solid var(--main); outline-offset: -3px; }
+.h-jutsu.naruto { --main: var(--orange); } .h-jutsu.sasuke { --main: var(--violet); }
+.keys div { display: flex; justify-content: space-between; gap: 20px; padding: 8px 0; border-top: 1px solid #3a332f; }
+#help .fine { margin-top: 26px; }
+#help a { color: #fff; text-underline-offset: 0.25em; }
+
+/* ── Tall windows: the picture on top, the guide below it, nothing on top of each other ── */
+@media (max-aspect-ratio: 1/1) {
+  :root { --u: clamp(0.62px, 100vw / 620, 1.3px); }
+  .stage { bottom: auto; }
+  #hud { --top: calc(100vw / var(--cam, 1.7778)); top: min(var(--top), 56vh); }
+  .g-title { top: calc(24 * var(--u)); } .g-pic { top: calc(100 * var(--u)); } .g-seal { top: calc(412 * var(--u)); } .g-hint { top: calc(508 * var(--u)); max-width: 92vw; }
+  .g-steps li { width: calc(94 * var(--u)); padding-left: calc(22 * var(--u)); } .g-steps span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .controls { top: 10px; right: 14px; }
+  .s-copy { top: 7%; translate: none; width: auto; right: 7%; left: 7%; } .s-copy h2 { font-size: calc(58 * var(--u)); }
+  #start::before { left: 48%; }
+  .s-side { height: 52%; } .s-side.naruto { left: 0; width: 50%; } .s-side.sasuke { left: 50%; width: 50%; }
+  .s-side.naruto img { left: -8vw; height: min(92%, 62vw); } .s-side.sasuke img { right: -6vw; height: min(98%, 78vw); }
+  .s-side span { left: 4vw; bottom: 5vw; white-space: normal; width: 42vw; } .s-side.sasuke span { right: 4vw; }
+  .m-side { width: 34%; } .m-side:not(.on) { width: 26%; } .m-side img, .m-side.sasuke img { height: 62vw; } .m-side span { bottom: calc(130 * var(--u)); font-size: calc(28 * var(--u)); padding-inline: calc(14 * var(--u)); } .m-side.naruto span { left: 8px; } .m-side.sasuke span { right: 8px; }
+  .m-how { width: max-content; max-width: 100vw; }
+  [data-place='full'] .so-card { left: 24%; max-width: 72%; } [data-place='full'] .so-title { font-size: calc(50 * var(--u)); } [data-place='full']::before { width: 34%; }
+}
+@media (max-width: 560px) { .ctrl { min-width: 44px; height: 44px; } .ctrl.wide { padding: 0 12px; } #help { padding: 28px 22px; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; transition-delay: 0s !important; }
+  .so-bar::before { animation: none; inset: 0; }                       /* a steady bar instead of a running one */
+  #hud[data-phase='ready'] .g-ready i { animation: none; }
+}

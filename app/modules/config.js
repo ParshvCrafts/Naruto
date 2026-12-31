@@ -59,17 +59,14 @@ export const MODEL = Object.freeze({
 
 // ─── Character carousel ────────────────────────────────────────────────────────
 export const CAROUSEL = Object.freeze({
-  SLIDE_IN_MS:        400,
-  SLIDE_OUT_MS:       350,
+  SLIDE_IN_MS:        320,
+  SLIDE_OUT_MS:       220,
   CONFIRM_MS:         600,   // palm-hold-still to lock character
   GESTURE_DELAY_MS:   500,   // after open before scroll/confirm fire
   REOPEN_COOLDOWN:    1200,
   LERP_FACTOR:        0.28,  // visual settle toward target page
   SCROLL_SENSITIVITY: 5.0,   // (legacy twofinger continuous mapping)
-  CARD_W:             300,   // authored at 720p (S = h/720); big, premium cards
-  CARD_H:             534,   // 9:16 of 300
-  INACTIVE_SCALE:     0.68,
-  CARD_GAP:           70,
+  LOCK_CLOSE_MS:      900,   // the menu closes by itself this long after a choice
   // ── S14 open-debounce + paging ─────────────────────────────────────────────
   OPEN_FRAMES:        4,      // consecutive dual-fist frames required to open (kills flicker re-trigger)
   RETRIGGER_LOCK_MS:  800,    // ignore re-open/restart for this long after opening
@@ -147,8 +144,8 @@ export const CHIDORI = Object.freeze({
   PALM_CLOSE_MS:    270,
   LOST_MS:          1500,  // right hand tracking lost this long while active → auto-release
   BASE_FRAC:        0.60,
-  SCALE_START:      0.8,
-  SCALE_MAX:        2.5,
+  SCALE_START:      0.5,
+  SCALE_MAX:        1.25,  // the ball is about one hand, the lightning reaches well past it
   SCALE_RAMP:       0.015,
   ANCHOR_EMA:       0.4,
   RELEASE_MS:       400,
@@ -189,7 +186,7 @@ export const SHARINGAN = Object.freeze({
 
 // ─── Camera ─────────────────────────────────────────────────────────────────────
 // PREF picks the requested capture resolution. Drop to '720' if 1080p can't hold
-// FPS ≥ 20 on the target machine (HUD FPS counter is the gauge). Backing-store
+// FPS ≥ 20 on the target machine (the fps in the ?debug=1 strip is the gauge). Backing-store
 // scaling is resolution-independent (S = canvas.height/720), so either is safe.
 export const CAMERA = Object.freeze({
   PREF:   '1080',   // '1080' | '720'
@@ -241,51 +238,27 @@ export const RECORD = Object.freeze({
   VIDEO_BPS: 8_000_000,     // ~8 Mbps: crisp 1080p effects without huge files
 });
 
-// ─── Idle hints + character chip (S18) ───────────────────────────────────────
-// Shown in IDLE once a character is chosen: cycle through how to cast that character's
-// jutsu. Short, white text on a dark pill (D-03). Keyboard fallbacks are in the README.
-export const HINTS = Object.freeze({
-  DELAY_MS: 1500,   // idle this long before hints appear (no flashing between jutsu)
-  CYCLE_MS: 4500,   // each hint stays this long
-  FADE_MS:  400,
-  ALPHA:    0.9,
-  naruto: Object.freeze([
-    'Shadow Clone: hold the cross seal (Kage Bunshin)',
-    'Rasengan: left hand two fingers up, then open your right palm',
-    'Release: left hand two fingers up while the clones are out',
-    'Change character: make two fists',
-  ]),
-  sasuke: Object.freeze([
-    'Chidori: Ox → Hare → Monkey, then open your right palm',
-    'Fireball: Serpent → Ram → Monkey → Boar → Horse → Tiger, then open your mouth',
-    'Change character: make two fists',
-  ]),
-});
-export const CHIP = Object.freeze({
-  RADIUS:   26,     // px at 720p (× S)
-  RING:     3,
-  PULSE_MS: 1600,
+// ─── On-screen guide (guide.js) ───────────────────────────────────────────────
+export const GUIDE = Object.freeze({
+  STEADY_FRAMES: 3,      // a recognised shape is named only after this many frames in a row
+  FOLLOW_RATIO:  0.25,   // holding another jutsu's first seal this far switches the guide to it
+  NOTICE_MS:     4000,   // how long "start again" stays after a broken sequence
+  TITLE_MS:      1800,   // how long the jutsu's name stays big after a cast
 });
 
 // ─── Demo mode v2 (S19) ───────────────────────────────────────────────────────
 export const DEMO = Object.freeze({
   CURSOR_HIDE_MS:  2000,  // demo mode: hide the mouse cursor after this long without movement
-  LETTERBOX_ASPECT: 2.39, // 'B' toggles cinematic bars (drawn on the HUD → recorded)
+  LETTERBOX_ASPECT: 2.39, // 'B' toggles cinematic bars (recorded too)
 });
 
 // ─── Performance ──────────────────────────────────────────────────────────────
 export const PERF = Object.freeze({
-  FPS_EMA: 0.1,   // smoothing for the fps estimate (HUD counter + 720p auto-fallback gauge)
-});
-
-// ─── HUD reference metrics (px, at 720p; scale by S = canvas.height/720 in S12) ─
-export const HUD = Object.freeze({
-  REF_HEIGHT: 720,          // reference height the raw px metrics were authored against
-  SIGN_HYSTERESIS_FRAMES: 3, // displayed sign changes only after N consecutive new-class frames
+  FPS_EMA: 0.1,   // smoothing for the fps estimate (debug strip + 720p auto-fallback gauge)
 });
 
 // Frozen aggregate for convenient default import.
 const config = Object.freeze({
-  CHAKRA, CHAKRA_DEFAULT, ENGINE, SEQUENCES, REFINE, MODEL, CAROUSEL, GESTURE, RELEASE, CAMERA, HUD, PERF, AUDIO, RECORD, HINTS, CHIP, DEMO,
+  CHAKRA, CHAKRA_DEFAULT, ENGINE, SEQUENCES, REFINE, MODEL, CAROUSEL, GESTURE, RELEASE, CAMERA, PERF, AUDIO, RECORD, GUIDE, DEMO,
 });
 export default config;

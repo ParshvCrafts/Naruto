@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Release + HUD Hysteresis Tests</title>
+  <title>Release Sign Tests</title>
   <style>
     body { font-family: monospace; padding: 20px; background: #111; color: #eee; }
     .pass { color: #4caf50; }
@@ -11,11 +11,10 @@
   </style>
 </head>
 <body>
-<h1>Release-sign guard (B5) + HUD sign hysteresis (S13)</h1>
+<h1>Release-sign guard (B5)</h1>
 <pre id="out">Running...</pre>
 <script type="module">
 import { isReleaseSign } from '../modules/release-detector.js';
-import HUD from '../modules/hud.js';
 
 const out = [];
 let passed = 0, failed = 0;
@@ -47,30 +46,6 @@ assert('R2: right index up (joined seal) → false',          isReleaseSign(rele
 assert('R3: right idle but wrists joined (<0.12) → false',  isReleaseSign(releaseLeft(), rightIdle(0.32)), false);
 assert('R4: right idle and wrists far apart → true',        isReleaseSign(releaseLeft(), rightIdle(0.75)), true);
 assert('R5: non-release left hand → false',                 isReleaseSign(lmks(), null), false);
-
-// ── HUD sign hysteresis (3 consecutive frames to switch) ─────────────────────
-{
-  const hud = new HUD();
-  // starts displaying None(13)
-  assert('H1: initial displayed class = 13', hud._dispClass, 13);
-  hud._stabilizeSign(2, 0.9);
-  assert('H2: 1 frame of Tiger → still 13',  hud._dispClass, 13);
-  hud._stabilizeSign(2, 0.9);
-  assert('H3: 2 frames → still 13',          hud._dispClass, 13);
-  hud._stabilizeSign(2, 0.9);
-  assert('H4: 3 frames → switches to 2',     hud._dispClass, 2);
-  // A single stray frame must NOT flip the display
-  hud._stabilizeSign(4, 0.9);
-  hud._stabilizeSign(4, 0.9);
-  assert('H5: 2 frames of Dragon → still 2', hud._dispClass, 2);
-  // interruption resets the pending counter
-  hud._stabilizeSign(5, 0.9);
-  hud._stabilizeSign(4, 0.9);
-  hud._stabilizeSign(4, 0.9);
-  assert('H6: broken run → still 2',         hud._dispClass, 2);
-  hud._stabilizeSign(4, 0.9);
-  assert('H7: 3 clean frames → switches to 4', hud._dispClass, 4);
-}
 
 out.push(`\n─────\n${passed} passed, ${failed} failed`);
 document.getElementById('out').innerHTML = out.join('\n');

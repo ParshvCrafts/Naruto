@@ -1,31 +1,23 @@
-// character-select.js — Naruto/Sasuke character carousel.
+// character-select.js — choosing a ninja: Naruto or Sasuke. Logic only; hud.js draws view().
 //
-// Open gesture:   Rising edge of both-fists (same frame both hands first form a fist)
-// Re-open:        Rising edge of both-fists while menu is open → restarts slide-in animation
-// Scroll:         config CAROUSEL.SCROLL_MODE — 'index' (default: left index point + move),
-//                 'palm' or 'twofinger' (legacy)
-// Confirm:        Left open palm held for CONFIRM_MS → character locked in
-// Exit:           Left thumb up (only after character is locked in)
+// Open:     both hands make fists (same frame), or `c`
+// Browse:   config CAROUSEL.SCROLL_MODE — 'index' (default: left index finger points and moves),
+//           'palm' or 'twofinger' (legacy)
+// Choose:   left open palm held for CONFIRM_MS, or Enter, or a click (choose())
+// Close:    by itself shortly after a choice; left thumb up closes sooner
 //
-// State machine:
-//   IDLE → [dualFistRising] → OPEN → [left thumb up after locked] → CLOSING → IDLE
-//
-// Animation is fully time-based (easeOutCubic) — no lerp, no floating-point loop risk.
+//   IDLE → [two fists] → OPEN → [chosen] → CLOSING → IDLE
 
 import { frameK, lerpK } from './anim.js';
-import { CAROUSEL, CHAKRA } from './config.js';
+import { CAROUSEL } from './config.js';
 
-const SLIDE_IN_MS      = CAROUSEL.SLIDE_IN_MS;
 const SLIDE_OUT_MS     = CAROUSEL.SLIDE_OUT_MS;
+const LOCK_CLOSE_MS    = CAROUSEL.LOCK_CLOSE_MS;
 const CONFIRM_MS       = CAROUSEL.CONFIRM_MS;
 const GESTURE_DELAY_MS = CAROUSEL.GESTURE_DELAY_MS;
 const REOPEN_COOLDOWN  = CAROUSEL.REOPEN_COOLDOWN;
 const LERP_FACTOR        = CAROUSEL.LERP_FACTOR;
 const SCROLL_SENSITIVITY = CAROUSEL.SCROLL_SENSITIVITY;
-const CARD_W           = CAROUSEL.CARD_W;
-const CARD_H           = CAROUSEL.CARD_H;
-const INACTIVE_SCALE   = CAROUSEL.INACTIVE_SCALE;
-const CARD_GAP         = CAROUSEL.CARD_GAP;
 const OPEN_FRAMES      = CAROUSEL.OPEN_FRAMES;
 const RETRIGGER_LOCK_MS = CAROUSEL.RETRIGGER_LOCK_MS;
 const SCROLL_MODE      = CAROUSEL.SCROLL_MODE;
@@ -38,14 +30,8 @@ const STATE = Object.freeze({ IDLE: 'idle', OPEN: 'open', CLOSING: 'closing' });
 
 const PERSIST_KEY = 'selectedCharacter';   // localStorage key for the confirmed character (B8)
 
-const CHARACTERS = [
-  { id: 'naruto', name: 'NARUTO', color: CHAKRA.naruto, imgFile: 'naruto.jpg' },
-  { id: 'sasuke', name: 'SASUKE', color: CHAKRA.sasuke, imgFile: 'sasuke.jpg' },
-];
-
-const REF_H = 720;   // card px metrics authored at 720p; scaled by S = h/REF_H (S12/§E)
-
-function easeOutCubic(t) { return 1 - Math.pow(1 - t, 3); }
+/** Left to right, as they stand on the screen. */
+const CHARACTERS = [{ id: 'naruto' }, { id: 'sasuke' }];
 
 export default class CharacterSelect {
   constructor() {
@@ -56,7 +42,6 @@ export default class CharacterSelect {
     // A persisted value counts as confirmed (restored below).
     this._confirmedChar = null;
     this._loadPersisted();
-    this._imgs          = new Array(CHARACTERS.length).fill(null);
 
     // Scroll
     this._scrollX       = 0;
@@ -67,13 +52,7 @@ export default class CharacterSelect {
     this._confirmStart  = 0;
     this._locked        = false;
 
-    // Time-based animation — no lerp, guaranteed to complete
-    this._lastH         = 480;        // canvas height from last render(); used in _getAnimY
-    this._animating     = false;
-    this._animStartTime = 0;
-    this._animDuration  = 0;
-    this._animFromY     = -480;
-    this._animToY       = 0;
+    this._closedAt      = 0;          // when the closing slide ends
 
     // Scroll delta anchoring
     this._scrollAnchorX   = 0.5;
@@ -90,22 +69,13 @@ export default class CharacterSelect {
     this._pageAnchorX     = 0;        // x where the current page began
     this._pageCooldownUntil = 0;      // earliest time to page again
     this._stillStart      = 0;        // when the palm started holding still (confirm accrual)
-    this._lockBurst       = 0;        // timestamp of last lock (expanding-ring flourish)
+    this._lockedAt        = 0;        // when the choice was made
 
     // Timestamp when OPEN was entered (or re-animated) — gates scroll/confirm
     this._openedAt      = 0;
 
     // Cooldown: earliest time a new open is allowed after close
     this._reopenAfter   = 0;
-  }
-
-  /** Preload character card images. @param {string} assetsBase path to characters folder */
-  loadCards(assetsBase) {
-    CHARACTERS.forEach((char, i) => {
-      const img = new Image();
-      img.src = `${assetsBase}/${char.imgFile}`;
-      this._imgs[i] = img;
-    });
   }
 
   /**
@@ -134,32 +104,37 @@ export default class CharacterSelect {
     this._confirmedChar = id;
     this._locked        = true;
     this._confirming    = false;
-    this._lockBurst     = performance.now();  // triggers the expanding-ring flourish (S14)
+    this._lockedAt      = performance.now();
     try { localStorage.setItem(PERSIST_KEY, id); } catch { /* ignore */ }
     console.log(`[character-select] confirmed: ${id}`);
+  }
+
+  /** Choose without the menu or by clicking in it. Unknown ids are ignored. */
+  choose(id) {
+    if (!CHARACTERS.some(c => c.id === id)) return;
+    this._confirm(id);
+    if (this._state === STATE.OPEN) this._closeMenu(performance.now());
+  }
+
+  /** What the menu shows: which ninja is highlighted, how far the palm hold is (0..1), and whether it is done. */
+  view(now = performance.now()) {
+    return {
+      open: this._state === STATE.OPEN,
+      id: this._locked ? this._confirmedChar : CHARACTERS[Math.max(0, Math.min(CHARACTERS.length - 1, Math.round(this._targetScrollX)))].id,
+      ratio: this._locked ? 1 : this._confirming ? Math.min(1, (now - this._confirmStart) / CONFIRM_MS) : 0,
+      locked: this._locked,
+    };
   }
 
   /** @returns {boolean} True while carousel overlay is visible — MLP detection should be skipped. */
   isActive() { return this._state !== STATE.IDLE; }
 
   /**
-   * Update state machine. Call every frame before render().
+   * Update state machine. Call every frame.
    * @param {{ isDualFist, isLeftTwoFingers, isLeftOpenPalm, isLeftThumbUp, leftHandX }} g
    */
   update(g) {
     const now = performance.now();
-
-    // ── Advance animation, complete state transition ──────────────────────────────
-    if (this._animating) {
-      const t = (now - this._animStartTime) / this._animDuration;
-      if (t >= 1) {
-        this._animating = false;
-        if (this._state === STATE.CLOSING) {
-          this._state     = STATE.IDLE;
-          this._reopenAfter = now + REOPEN_COOLDOWN;
-        }
-      }
-    }
 
     // Open debounce (S14): require OPEN_FRAMES consecutive dual-fist frames so a
     // single flickering fist can't repeatedly re-trigger / restart the slide-in.
@@ -175,16 +150,16 @@ export default class CharacterSelect {
         break;
 
       case STATE.OPEN: {
-        // Exit: left thumb up, but only after character is locked in
-        if (g.isLeftThumbUp && this._locked) {
+        // A choice closes the menu; a thumb up closes it at once.
+        if (this._locked && (g.isLeftThumbUp || now - this._lockedAt >= LOCK_CLOSE_MS)) {
           this._closeMenu(now);
           break;
         }
 
-        // Re-animate: dual-fist held again while open → restart slide-in, but only
-        // after RETRIGGER_LOCK_MS so the opening animation isn't stuttered by flicker.
+        // Again: dual-fist held again while open → start over, but only
+        // after RETRIGGER_LOCK_MS so flicker can't keep resetting it.
         if (dualFistHeld && now - this._openedAt >= RETRIGGER_LOCK_MS) {
-          this._restartOpenAnim(now);
+          this._openMenu(now);
           break;
         }
 
@@ -206,7 +181,7 @@ export default class CharacterSelect {
       }
 
       case STATE.CLOSING:
-        // Waiting for animation completion (handled above). Nothing else to do.
+        if (now >= this._closedAt) { this._state = STATE.IDLE; this._reopenAfter = now + REOPEN_COOLDOWN; }
         break;
     }
 
@@ -337,7 +312,7 @@ export default class CharacterSelect {
 
   /**
    * Handle keyboard input for testing without camera.
-   * 'c' open, ArrowLeft/Right scroll, Enter confirm, 'e' exit.
+   * 'c' open, ArrowLeft/Right scroll, Enter confirm, 'e' or Escape exit.
    */
   handleKey(key) {
     const now = performance.now();
@@ -368,32 +343,10 @@ export default class CharacterSelect {
         break;
       case 'e':
       case 'E':
+      case 'Escape':
         if (this._state === STATE.OPEN) this._closeMenu(now);
         break;
     }
-  }
-
-  /**
-   * Render carousel overlay. No-op when fully hidden.
-   * @param {CanvasRenderingContext2D} ctx
-   * @param {number} w
-   * @param {number} h
-   */
-  render(ctx, w, h) {
-    this._lastH = h;
-    if (h <= 0 || w <= 0) return;
-    if (this._state === STATE.IDLE && !this._animating) return;
-
-    const now   = performance.now();
-    const animY = this._getAnimY(now, h);
-
-    ctx.save();
-    ctx.translate(0, animY);
-    this._drawBackground(ctx, w, h);
-    this._drawCards(ctx, w, h);
-    this._drawLabels(ctx, w, h);
-    this._drawStatusText(ctx, w, h);
-    ctx.restore();
   }
 
   // ─── Private — state transitions ─────────────────────────────────────────────
@@ -404,17 +357,6 @@ export default class CharacterSelect {
     this._resetInteraction();
     const initIdx       = Math.max(0, CHARACTERS.findIndex(c => c.id === this._selected));
     this._scrollX       = this._targetScrollX = initIdx;
-    this._startAnim(now, -this._lastH, 0, SLIDE_IN_MS);
-  }
-
-  _restartOpenAnim(now) {
-    // Slide the menu back to the top and animate it down again.
-    // Reset scroll and lock state so the user can re-select a character.
-    this._openedAt       = now;
-    this._resetInteraction();
-    const initIdx      = Math.max(0, CHARACTERS.findIndex(c => c.id === this._selected));
-    this._scrollX      = this._targetScrollX = initIdx;
-    this._startAnim(now, -this._lastH, 0, SLIDE_IN_MS);
   }
 
   /** Clear all transient interaction state (scroll/confirm/palm smoothing). */
@@ -430,189 +372,6 @@ export default class CharacterSelect {
 
   _closeMenu(now) {
     this._state = STATE.CLOSING;
-    const currentY = this._getAnimY(now, this._lastH);
-    this._startAnim(now, currentY, -this._lastH, SLIDE_OUT_MS);
-  }
-
-  // ─── Private — animation helpers ─────────────────────────────────────────────
-
-  _startAnim(now, fromY, toY, duration) {
-    this._animating     = true;
-    this._animStartTime = now;
-    this._animFromY     = fromY;
-    this._animToY       = toY;
-    this._animDuration  = duration;
-  }
-
-  _getAnimY(now, h) {
-    if (!this._animating) {
-      // When fully settled, snap to correct resting position
-      return this._state === STATE.IDLE ? -h : 0;
-    }
-    const t     = Math.min(1, (now - this._animStartTime) / this._animDuration);
-    const eased = easeOutCubic(t);
-    return this._animFromY + (this._animToY - this._animFromY) * eased;
-  }
-
-  // ─── Private — render helpers ─────────────────────────────────────────────────
-
-  _drawBackground(ctx, w, h) {
-    const S = h / REF_H;
-    ctx.save();
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.62)';   // lighter premium dim — person stays visible (S14)
-    ctx.fillRect(0, 0, w, h);
-    ctx.textAlign    = 'center';
-    ctx.textBaseline = 'alphabetic';
-    const titleY = h * 0.08;
-    ctx.font      = `bold ${22 * S}px monospace`;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText('SELECT CHARACTER', w / 2, titleY);
-    ctx.font      = `${13 * S}px monospace`;
-    ctx.fillStyle = 'rgba(255,255,255,0.55)';
-    const hint = SCROLL_MODE === 'index'
-      ? '[Point index] move left/right to browse  •  [Open palm] hold to select  •  [Thumb up] exit'
-      : SCROLL_MODE === 'palm'
-      ? '[Open palm] swipe left/right  •  [Hold palm still] select  •  [Thumb up] exit'
-      : '[Index+Middle] scroll  •  [Open palm] select  •  [Thumb up] confirm & exit';
-    ctx.fillText(hint, w / 2, titleY + 24 * S);
-    ctx.restore();
-  }
-
-  _drawCards(ctx, w, h) {
-    const S       = h / REF_H;
-    const cardW   = CARD_W * S, cardH = CARD_H * S, cardGap = CARD_GAP * S;
-    const centerY = h * 0.50;
-    const step    = cardW + cardGap;
-
-    for (let pass = 0; pass < 2; pass++) {
-      CHARACTERS.forEach((char, i) => {
-        const offset   = (i - this._scrollX) * step;
-        const absOff   = Math.abs(offset);
-        const t        = Math.max(0, 1 - absOff / step);
-        const isActive = t > 0.5;
-        if (pass === 0 && isActive)  return;
-        if (pass === 1 && !isActive) return;
-
-        const scale = INACTIVE_SCALE + (1 - INACTIVE_SCALE) * t;
-        const cw    = cardW * scale;
-        const ch    = cardH * scale;
-        const cx    = w / 2 + offset - cw / 2;
-        const cy    = centerY - ch / 2;
-
-        ctx.save();
-        const gray = Math.round((1 - t) * 100);
-        ctx.filter      = gray > 0 ? `grayscale(${gray}%)` : 'none';
-        ctx.globalAlpha = 0.35 + 0.65 * t;
-
-        const img = this._imgs[i];
-        if (img && img.complete && img.naturalWidth > 0) {
-          ctx.drawImage(img, cx, cy, cw, ch);
-        } else {
-          ctx.fillStyle = char.color;
-          ctx.fillRect(cx, cy, cw, ch);
-          ctx.filter    = 'none';
-          ctx.fillStyle = '#ffffff';
-          ctx.font      = `bold ${Math.round(16 * S * scale)}px monospace`;
-          ctx.textAlign    = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(char.name, cx + cw / 2, cy + ch / 2);
-        }
-
-        ctx.filter = 'none';
-
-        const now = performance.now();
-        const glowIntensity = this._getGlowIntensity(i, now);
-        if (glowIntensity > 0 && t > 0.3) {
-          ctx.shadowColor = char.color;
-          ctx.shadowBlur  = (14 + 26 * glowIntensity) * S;
-          ctx.strokeStyle = char.color;
-          ctx.lineWidth   = (2.5 + 2.5 * glowIntensity) * S;
-          ctx.globalAlpha = 0.80 + 0.20 * glowIntensity;
-          ctx.strokeRect(cx, cy, cw, ch);
-          ctx.shadowBlur  = 0;
-        }
-
-        // Radial confirm-progress ring + lock-burst flourish on the active card (S14)
-        if (isActive) {
-          const ccx = cx + cw / 2, ccy = cy + ch / 2;
-          const baseR = Math.hypot(cw, ch) / 2 + 12 * S;
-          if (this._confirming && Math.round(this._scrollX) === i) {
-            const prog = Math.min(1, (now - this._confirmStart) / CONFIRM_MS);
-            ctx.globalAlpha = 0.9;
-            ctx.strokeStyle = char.color;
-            ctx.shadowColor = char.color;
-            ctx.shadowBlur  = 12 * S;
-            ctx.lineWidth   = 4 * S;
-            ctx.beginPath();
-            ctx.arc(ccx, ccy, baseR, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2);
-            ctx.stroke();
-            ctx.shadowBlur = 0;
-          }
-          const burstAge = now - this._lockBurst;
-          if (this._lockBurst && burstAge < 400) {
-            const p = burstAge / 400;
-            ctx.globalAlpha = (1 - p) * 0.9;
-            ctx.strokeStyle = char.color;
-            ctx.lineWidth   = 3 * S;
-            ctx.beginPath();
-            ctx.arc(ccx, ccy, baseR + p * 60 * S, 0, Math.PI * 2);
-            ctx.stroke();
-          }
-        }
-
-        ctx.restore();
-      });
-    }
-  }
-
-  _getGlowIntensity(cardIndex, now) {
-    const activeIdx = Math.round(this._scrollX);
-    if (cardIndex !== activeIdx) return 0;
-    if (this._locked)     return 1.0;
-    if (this._confirming) return Math.min(1, (now - this._confirmStart) / CONFIRM_MS);
-    return 0.25;
-  }
-
-  _drawLabels(ctx, w, h) {
-    const S       = h / REF_H;
-    const cardH   = CARD_H * S;
-    const centerY = h * 0.50;
-    const step    = CARD_W * S + CARD_GAP * S;
-    CHARACTERS.forEach((char, i) => {
-      const offset = (i - this._scrollX) * step;
-      const t      = Math.max(0, 1 - Math.abs(offset) / step);
-      const scale  = INACTIVE_SCALE + (1 - INACTIVE_SCALE) * t;
-      const cx     = w / 2 + offset;
-      const cy     = centerY + (cardH * scale) / 2 + 22 * S;
-      ctx.save();
-      ctx.textAlign    = 'center';
-      ctx.textBaseline = 'alphabetic';
-      ctx.font         = `bold ${Math.round(16 * S * scale)}px monospace`;
-      // Card NAME text stays white (S14 Task 4 / hard rule: no purple text). The
-      // chakra color is carried by the glow only.
-      ctx.fillStyle    = t > 0.5 ? '#ffffff' : 'rgba(255,255,255,0.35)';
-      ctx.globalAlpha  = 0.35 + 0.65 * t;
-      if (t > 0.5) { ctx.shadowColor = char.color; ctx.shadowBlur = 8 * S; }
-      ctx.fillText(char.name, cx, cy);
-      ctx.restore();
-    });
-  }
-
-  _drawStatusText(ctx, w, h) {
-    if (!this._confirming && !this._locked) return;
-    const S    = h / REF_H;
-    const idx  = Math.max(0, Math.min(CHARACTERS.length - 1, Math.round(this._scrollX)));
-    const char = CHARACTERS[idx];
-    const cardTop = h * 0.50 - (CARD_H * S) / 2;
-    const statusY = cardTop - 14 * S;
-    ctx.save();
-    ctx.textAlign    = 'center';
-    ctx.textBaseline = 'alphabetic';
-    ctx.font         = `bold ${15 * S}px monospace`;
-    ctx.fillStyle    = '#ffffff';        // white text (hard rule); glow carries chakra color
-    ctx.shadowColor  = char.color;
-    ctx.shadowBlur   = 12 * S;
-    ctx.fillText(this._locked ? '✦  CHARACTER LOCKED IN  ✦' : '⟳  LOCKING IN...', w / 2, statusY);
-    ctx.restore();
+    this._closedAt = now + SLIDE_OUT_MS;
   }
 }

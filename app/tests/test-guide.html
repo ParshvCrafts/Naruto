@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Guide Tests</title>
+  <style>
+    body { font-family: monospace; padding: 20px; background: #111; color: #eee; }
+    .pass { color: #4caf50; }
+    .fail { color: #f44336; font-weight: bold; }
+  </style>
+</head>
+<body>
+<h1>Guide: what the interface says in every state</h1>
+<pre id="out">Running...</pre>
+<script type="module">
+import { guideView, Coach, SteadySeal, SEALS, JUTSU, jutsuOf } from '../modules/guide.js';
+import { Mode } from '../modules/app-state.js';
+import { SEAL_KEYMAP } from '../modules/debug-input.js';
+
+const out = [];
+let passed = 0, failed = 0;
+function assert(desc, actual, expected) {
+  const ok = JSON.stringify(actual) === JSON.stringify(expected);
+  ok ? passed++ : failed++;
+  out.push(`<span class="${ok ? 'pass' : 'fail'}">${ok ? '✓' : '✗'} ${desc}</span>` +
+    (ok ? '' : `\n  got: ${JSON.stringify(actual)}, expected: ${JSON.stringify(expected)}`));
+}
+const none = { classId: 13, ratio: 0 };
+const view = o => guideView({ mode: Mode.IDLE, who: 'sasuke', coach: { focus: 'fireball' }, hold: none, ...o });
+
+// Which jutsu is taught
+assert('A1: Naruto starts with the one-seal jutsu', jutsuOf('naruto'), ['shadowClone', 'rasengan']);
+assert('A2: Sasuke starts with the three-seal jutsu', jutsuOf('sasuke'), ['chidori', 'fireball']);
+assert('A3: every key on screen is the key the app listens to',
+  Object.entries(SEAL_KEYMAP).every(([k, id]) => SEALS[id].key === k), true);
+
+// Learning a sequence
+{
+  const v = view({ mode: Mode.SEQUENCE, done: 4, hold: { classId: 6, ratio: 0.5 } });
+  assert('B1: the fifth Fireball seal is the Horse', [v.label, v.pic], ['Horse', 'signs/horse.webp']);
+  assert('B2: seal states', v.steps.map(s => s.state), ['done', 'done', 'done', 'done', 'now', 'todo']);
+  assert('B3: the meter follows the hold', v.fill, 0.5);
+  assert('B4: no jutsu tabs in the middle of a sequence', v.others, []);
+}
+assert('B5: holding a different seal does not fill the meter', view({ hold: { classId: 7, ratio: 0.9 } }).fill, 0);
+assert('B6: before the first seal the other jutsu is offered', view({}).others, ['chidori']);
+assert('B7: a wrong shape is named', view({ seen: 7 }).hint, 'That looks like Ram');
+assert('B8: the seal that just counted is not called wrong', view({ mode: Mode.SEQUENCE, done: 1, seen: 5 }).hint, 'Copy this with both hands');
+assert('B9: no hands in the picture', view({ hands: false }).hint, 'Bring both hands into the picture');
+assert('B10: keyboard players get the key', view({ keys: true }).hint, 'Press 6 or click the picture');
+assert('B11: a broken sequence says how to go on', view({ coach: { focus: 'fireball', lost: true } }).hint, 'Too slow or a wrong seal. Start again with Serpent');
+assert('B12: while tracking loads, the seal can already be practised', /while hand tracking loads/.test(view({ waiting: true }).hint), true);
+assert('B13: the arming meter is full when the Rasengan arms (500 of 600 ms)',
+  guideView({ mode: Mode.IDLE, who: 'naruto', coach: { focus: 'rasengan' }, hold: { classId: 14, ratio: 500 / 600 } }).fill, 1);
+
+// Ready and cast
+assert('C1: Chidori ready', [view({ mode: Mode.CHIDORI_READY, coach: { focus: 'chidori' } })].map(v => [v.phase, v.say])[0], ['ready', 'Open your right palm']);
+assert('C2: Fireball ready', view({ mode: Mode.FIREBALL_READY }).say, 'Open your mouth wide');
+assert('C3: a cast says how to end it', view({ mode: Mode.JUTSU_FIREBALL }).end.say, 'Close your mouth to stop');
+assert('C4: releasing is still the cast, on its way out', [view({ mode: Mode.RELEASING })].map(v => [v.phase, v.leaving])[0], ['cast', true]);
+assert('C5: nothing behind the character menu', view({ mode: Mode.CAROUSEL }).phase, 'off');
+assert('C6: nothing without a character', view({ who: null }).phase, 'off');
+for (const [id, j] of Object.entries(JUTSU)) {
+  const texts = [j.name, j.end.say, j.cast?.say ?? '', ...j.seals.map(s => SEALS[s].name)].join('');
+  assert(`C7: ${id} uses plain English letters only`, /^[\x20-\x7e]+$/.test(texts), true);
+}
+
+// The coach follows the player
+{
+  const c = new Coach();
+  const step = (mode, o = {}) => c.update({ who: 'sasuke', mode, seqName: null, hold: none, now: 0, ...o });
+  assert('D1: starts with Chidori', step(Mode.IDLE).focus, 'chidori');
+  assert('D2: a flicker of another first seal does not switch', step(Mode.IDLE, { hold: { classId: 5, ratio: 0.1 } }).focus, 'chidori');
+  assert('D3: holding the Serpent switches to Fireball', step(Mode.IDLE, { hold: { classId: 5, ratio: 0.4 } }).focus, 'fireball');
+  step(Mode.SEQUENCE, { seqName: 'fireball', now: 1000 });
+  assert('D4: a broken sequence is noticed', step(Mode.IDLE, { now: 2000 }).lost, true);
+  assert('D5: and forgotten after a while', step(Mode.IDLE, { now: 7000 }).lost, false);
+  step(Mode.SEQUENCE, { seqName: 'chidori' }); step(Mode.CHIDORI_READY); step(Mode.JUTSU_CHIDORI); step(Mode.RELEASING);
+  assert('D6: a finished sequence is not a broken one, and the next jutsu comes up', [step(Mode.IDLE, { now: 9000 })].map(r => [r.focus, r.lost])[0], ['fireball', false]);
+  step(Mode.FIREBALL_READY); step(Mode.JUTSU_FIREBALL); step(Mode.RELEASING);
+  assert('D7: all cast', step(Mode.IDLE).finished, true);
+  assert('D8: an unused ready state counts as nothing cast', (() => { const k = new Coach(); const u = m => k.update({ who: 'sasuke', mode: m, hold: none, now: 0 });
+    u(Mode.IDLE); u(Mode.CHIDORI_READY); return u(Mode.IDLE).focus; })(), 'chidori');
+  assert('D9: changing ninja changes the lesson', c.update({ who: 'naruto', mode: Mode.IDLE, hold: none, now: 0 }).focus, 'shadowClone');
+  c.step(1); assert('D10: next jutsu by key', c.focus, 'rasengan');
+  c.step(1); assert('D11: and round again', c.focus, 'shadowClone');
+  c.pick('chidori'); assert('D12: cannot pick the other ninja\'s jutsu', c.focus, 'shadowClone');
+}
+
+// A recognised shape is named only once it is steady
+{
+  const s = new SteadySeal(3);
+  assert('H1: starts with nothing', s.value, 13);
+  s.step(2); s.step(2); assert('H2: two frames are not enough', s.value, 13);
+  s.step(2); assert('H3: three are', s.value, 2);
+  s.step(4); s.step(4); s.step(5); s.step(4); s.step(4); assert('H4: a broken run does not count', s.value, 2);
+  s.step(4); assert('H5: a clean run does', s.value, 4);
+}
+
+out.push(`\n─────\n${passed} passed, ${failed} failed`);
+document.getElementById('out').innerHTML = out.join('\n');
+</script>
+</body>
+</html>
