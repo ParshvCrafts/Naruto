@@ -20,6 +20,7 @@ async function open(name, { character = 'sasuke', fps = 30, tracking = true, cam
   const page = await ctx.newPage();
   page.on('pageerror', e => problems.push(`${name}: pageerror ${e.message}`));
   page.on('dialog', d => { problems.push(`${name}: popup "${d.message()}"`); d.dismiss(); });   // Playwright would close it silently
+  page.on('crash', () => problems.push(`${name}: the browser tab crashed`));
   if (!cdn) await page.route('**/cdn.jsdelivr.net/**', r => r.abort());
   await page.addInitScript(({ character, fps, tracking, camera, cdn, realTracker, graphics }) => {
     if (character) localStorage.setItem('selectedCharacter', character);
@@ -311,17 +312,20 @@ const runs = {
 // The graphics runs use the real, heavy tracker, so they come last and one at a time.
 const only = process.argv[2];   // part of a name, to run just those
 const all = Object.entries(runs).filter(([name]) => !only || name.includes(only));
+const FLOW_MS = 150000;   // a crashed or frozen page answers nothing, and would hold up the run for ever
+const inTime = (work, ms) => { let timer; return Promise.race([work, new Promise((_, no) => { timer = setTimeout(no, ms, new Error(`stuck for ${ms / 1000} s (page frozen or crashed?)`)); })]).finally(() => clearTimeout(timer)); };
 const heavy = ([name]) => /graphics/.test(name);
 for (const [todo, atOnce] of [[all.filter(r => !heavy(r)), 3], [all.filter(heavy), 1]]) {
   await Promise.all(Array.from({ length: atOnce }, async () => {
     while (todo.length) {
       const [name, run] = todo.shift(), mine = [];
-      try { await opened.run(mine, run); console.log(`ok    ${name}`); }
+      try { await inTime(opened.run(mine, run), FLOW_MS); console.log(`ok    ${name}`); }
       catch (e) { problems.push(`${name}: ${e.message.split('\n')[0]}`); console.log(`FAIL  ${name}`); }
-      await Promise.all(mine.map(c => c.close()));   // a finished page would keep drawing and slow the others
+      await inTime(Promise.all(mine.map(c => c.close())), 10000).catch(() => {});   // a finished page would keep drawing and slow the others
     }
   }));
 }
-await browser.close();
+await inTime(browser.close(), 10000).catch(() => {});
 if (problems.length) { console.log(problems.map(p => `  ${p}`).join('\n')); process.exit(1); }
 console.log('All good.');
+process.exit(0);

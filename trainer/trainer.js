@@ -199,7 +199,7 @@ holistic.setOptions({
 holistic.onResults(onResults);
 
 const camera = new Camera(video, {
-  onFrame: async () => { await holistic.send({ image: video }); },
+  onFrame: async () => { if (graphics?.alive()) await holistic.send({ image: video }); },
   width: 640, height: 480
 });
 noTrackerPopups();

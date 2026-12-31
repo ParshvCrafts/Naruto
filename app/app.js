@@ -253,7 +253,7 @@ async function init() {
     if (standIn) {
       latestMask = fx.needsSegmentation() ? standIn.mask : null;
     } else if (fx.needsSegmentation()) {
-      if (segmentation && !segPending && _now >= segRetryAt) {
+      if (segmentation && graphics?.alive() && !segPending && _now >= segRetryAt) {
         segPending = true;
         Promise.resolve(segmentation.send({ image: video })).catch(err => {
           segPending = false;
@@ -524,6 +524,7 @@ async function init() {
   // ── Hand tracking: libraries, seal model and MediaPipe, loaded while the start screen is up ──
   let holistic = null;
   let trackerStarts = 0;
+  let graphics = null;   // watches the WebGL the trackers run on
   let visionReadyAt = 0;
   let modelMissing = false;
   let visionError = null;      // why tracking can't run, or null
@@ -560,8 +561,8 @@ async function init() {
     let died;
     const crash = new Promise((_, no) => { died = no; });
     crash.catch(() => {});
-    const graphics = watchGraphics(() => { died(graphicsError('lost')); if (holistic && holistic === h) restartTracker(); });
-    if (!graphics) throw graphicsError('off');
+    const watch = watchGraphics(() => { died(graphicsError('lost')); if (holistic && holistic === h) restartTracker(); });
+    if (!watch) throw graphicsError('off');
     segPending = false; latestMask = null;
     segmentation = new SelfieSegmentation({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/${f}` });
     segmentation.setOptions({ modelSelection: 1 });
@@ -575,11 +576,11 @@ async function init() {
       await Promise.race([h.initialize?.(), crash, new Promise((_, no) => { timer = setTimeout(no, CAMERA.FIRST_FRAME_MS, new Error('hand tracking did not start in time')); })])
         .finally(() => clearTimeout(timer));
     } catch (e) {
-      graphics.close();
+      watch.close();
       closeTracker(h, segmentation);
       throw !e.graphics && graphicsOff() ? graphicsError('off') : e;
     }
-    holistic = h;
+    holistic = h; graphics = watch;
     trackerStarts++;
     visionReadyAt = performance.now();
   }
@@ -789,7 +790,7 @@ async function init() {
     },
     onFrame: async () => {
       if (standIn) { try { onResults({}); } catch (err) { frameFailed('frame', err); } return; }
-      if (!holistic) return;   // still loading: the page shows the plain camera picture meanwhile
+      if (!holistic || !graphics.alive()) return;   // loading, or just crashed: the page shows the plain camera picture meanwhile
       try {
         await holistic.send({ image: video });
       } catch (err) {

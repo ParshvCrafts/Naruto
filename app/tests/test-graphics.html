@@ -19,7 +19,10 @@ const spy = () => { const c = document.createElement('canvas'), get = c.getConte
   assert('G2: WebGL 1 is tried when 2 is missing', asked.join(), 'webgl2,webgl'); }
 { let lost = 0; const c = spy(), w = watchGraphics(() => lost++, c);
   assert('G3: working graphics give a watcher', !!w, true);
-  c.gl.getExtension('WEBGL_lose_context').loseContext(); await until(() => lost);
+  assert('G3b: and say the graphics are alive', w.alive(), true);
+  c.gl.getExtension('WEBGL_lose_context').loseContext();
+  assert('G3c: a crash shows at once, before the browser reports it', `${w.alive()},${lost}`, 'false,0');
+  await until(() => lost);
   assert('G4: a crash is reported once', lost, 1);
   w.close(); assert('G5: closing after a crash is harmless', lost, 1); }
 { let lost = 0; const c = spy(); watchGraphics(() => lost++, c).close();

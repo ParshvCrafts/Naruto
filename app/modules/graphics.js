@@ -4,6 +4,9 @@
 // switches graphics off until it is closed, so reloading the page does not help. And a crash while playing
 // kills the tracker without any error: it keeps answering, but sees no hands. So ask before starting the
 // tracker, and keep one tiny context open that dies together with the tracker's and says so.
+//
+// The browser reports a crash a moment after it happened. A picture given to the tracker in between can crash
+// the whole tab, so ask alive() right before every send().
 
 export const GRAPHICS_OFF = Object.freeze({
   title:  'Graphics are off in this browser',
@@ -13,7 +16,7 @@ export const GRAPHICS_OFF = Object.freeze({
 
 /**
  * @param {() => void} onLost  called once if the graphics die later
- * @returns {{close: () => void}|null}  null when the browser gives no WebGL
+ * @returns {{alive: () => boolean, close: () => void}|null}  null when the browser gives no WebGL
  */
 export function watchGraphics(onLost, canvas = document.createElement('canvas')) {
   canvas.width = canvas.height = 1;
@@ -22,6 +25,7 @@ export function watchGraphics(onLost, canvas = document.createElement('canvas'))
   let open = true;
   canvas.addEventListener('webglcontextlost', () => { if (open) { open = false; onLost(); } });
   return {
+    alive: () => open && !gl.isContextLost(),
     close() {
       if (!open) return;
       open = false;
