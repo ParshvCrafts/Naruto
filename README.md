@@ -4,6 +4,8 @@
 [![tests](https://github.com/ParshvCrafts/Naruto/actions/workflows/tests.yml/badge.svg)](https://github.com/ParshvCrafts/Naruto/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
+[![Start screen: Cast jutsu with your hands, with Naruto on orange and Sasuke on violet, each with a start button](assets/readme/start.jpg)](https://parshvcrafts.github.io/Naruto/)
+
 > Make real Naruto hand seals in front of your webcam and cast the jutsu: Shadow Clone, Rasengan, Chidori and
 > Fireball. Everything runs in the browser; no server, no install.
 
@@ -13,7 +15,7 @@ the keyboard and mouse.
 
 ![Mid-Fireball: the seal to copy, its name filling while it is held, and three of six seals done](assets/readme/guide.jpg)
 ![The Chidori in an open palm, with its name on a slanted title card](assets/readme/chidori.jpg)
-<sub>The real app with a simulated camera: the person is a generated picture and the seals were pressed on the keyboard.</sub>
+<sub>All pictures are the real app. In these two the camera is simulated: the person is a generated picture and the seals were pressed on the keyboard.</sub>
 
 **What it shows:** a custom-trained hand-sign classifier, a real-time computer-vision pipeline, a
 state machine that turns noisy per-frame predictions into deliberate actions, and canvas effects
@@ -36,7 +38,8 @@ anchored to your hands, mouth and eyes.
   missing ("Bring both hands into the picture", "That looks like Tiger"). After each cast it moves on to a jutsu you
   have not tried.
 - **Built to survive a live demo.** Camera unplugged: it reconnects by itself. Camera blocked, missing or offline: a clear
-  message, a retry, and a drawn figure to play with instead. On a slow laptop it drops from 1080p to 720p by itself (only between
+  message, a retry, and a drawn figure to play with instead. Graphics driver crashed: hand tracking is rebuilt by itself, or
+  the app says how to get graphics back. On a slow laptop it drops from 1080p to 720p by itself (only between
   jutsu). Animations run at the same speed at any frame rate.
 - **Every gesture has a keyboard fallback** that goes through the same code path, so a demo never depends on one seal.
 - **Tested.** Browser test pages for the engine, seal timing, state machine, gesture rules, camera health, recorder and
@@ -154,7 +157,8 @@ node tools/run-tests.mjs
 
 It also loads the app with a simulated camera and fails on any console error or missing file.
 `node tools/run-e2e.mjs` then plays the real app: a first visit, every jutsu (Fireball at 6 fps), the whole game by mouse
-without a camera, a blocked, missing and unplugged camera, offline, and a recording that must contain the guide.
+without a camera, a blocked, missing and unplugged camera, offline, a browser whose graphics are off or crash while playing
+(with the real tracker), and a recording that must contain the guide. Any popup fails the run.
 
 ## Project layout
 
@@ -171,7 +175,7 @@ serve.py        dev server (threaded, keep-alive, no-cache)
 ## Status
 
 - **Verified:** all test pages and end-to-end casts of Shadow Clone, Rasengan, Chidori and Fireball, headless in CI with
-  keyboard-injected seals, plus camera-loss, blocked-camera, offline and low-fps recovery.
+  keyboard-injected seals, plus camera-loss, blocked-camera, offline, graphics-crash and low-fps recovery.
 - **Not verified:** other people's hands at scale, Safari and Firefox, mobile browsers.
 
 ## Limitations

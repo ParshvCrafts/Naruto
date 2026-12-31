@@ -172,8 +172,9 @@ body[data-screen='start'] #start { visibility: visible; opacity: 1; transform: n
 .s-side { position: absolute; bottom: 0; height: 100%; }
 .s-side.naruto { left: 35%; width: 32%; z-index: 1; } .s-side.sasuke { left: 69%; width: 31%; }
 .s-side img { position: absolute; bottom: 0; width: auto; max-width: none; transition: transform 300ms var(--out); transform-origin: 50% 100%; }
-.s-side.naruto img { left: calc(-10 * var(--u)); height: min(84%, 50vw); }
-.s-side.sasuke img { right: calc(-40 * var(--u)); height: min(94%, 56vw); }
+.s-side.naruto img { left: calc(-10 * var(--u)); height: min(84%, 37vw); }
+/* Sized by the width, so the two never crowd each other. Sasuke's picture ends in a straight edge low on the left: it sits below the screen. */
+.s-side.sasuke img { right: calc(-40 * var(--u)); height: min(114%, 50vw); bottom: max(-20%, -8.8vw); }
 .s-side:hover img { transform: scale(1.03); }
 .s-side span { position: absolute; bottom: calc(44 * var(--u)); left: calc(56 * var(--u)); padding: calc(14 * var(--u)) calc(28 * var(--u)); text-align: left; white-space: nowrap; }
 .s-side.sasuke span { left: auto; right: calc(40 * var(--u)); }
@@ -244,7 +245,7 @@ body:has(#status-overlay[data-place='full']:not([hidden])) :is(#hud, #controls, 
   .s-copy { top: 7%; translate: none; width: auto; right: 7%; left: 7%; } .s-copy h2 { font-size: calc(58 * var(--u)); }
   #start::before { left: 48%; }
   .s-side { height: 52%; } .s-side.naruto { left: 0; width: 50%; } .s-side.sasuke { left: 50%; width: 50%; }
-  .s-side.naruto img { left: -8vw; height: min(92%, 62vw); } .s-side.sasuke img { right: -6vw; height: min(98%, 78vw); }
+  .s-side.naruto img { left: -8vw; height: min(92%, 62vw); } .s-side.sasuke img { right: -6vw; height: min(98%, 78vw); bottom: 0; }
   .s-side span { left: 4vw; bottom: 5vw; white-space: normal; width: 42vw; } .s-side.sasuke span { right: 4vw; }
   .m-side { width: 34%; } .m-side:not(.on) { width: 26%; } .m-side img, .m-side.sasuke img { height: min(62vw, 70%); } #menu h2 { top: calc(24 * var(--u)); font-size: calc(30 * var(--u)); } .m-side span { bottom: calc(130 * var(--u)); font-size: calc(28 * var(--u)); padding-inline: calc(14 * var(--u)); } .m-side.naruto span { left: 8px; } .m-side.sasuke span { right: 8px; }
   .m-how { width: max-content; max-width: 100vw; }
