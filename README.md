@@ -48,7 +48,7 @@ anchored to your hands, mouth and eyes.
 
 | Character | Jutsu | How to cast | Keyboard |
 |---|---|---|---|
-| Naruto | **Shadow Clone** | Hold the cross seal (Kage Bunshin) for a moment: 18 clones burst from smoke | `k` |
+| Naruto | **Shadow Clone** | Hold the cross seal (Kage Bunshin) for a moment: six clones burst from smoke, some beside you and some behind | `k` |
 | Naruto | Release clones | Left hand: index + middle up, others curled | `g` |
 | Naruto | **Rasengan** | Release sign with the left hand, then open your right palm; close the fist to end | `g`, then `p` / `p` |
 | Sasuke | **Chidori** | Ox → Hare → Monkey, then open your right palm | `2 4 9`, then `p` / `p` |

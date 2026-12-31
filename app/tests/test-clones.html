@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>clones Tests</title>
+  <style>
+    body { font-family: monospace; padding: 20px; background: #111; color: #eee; }
+    .pass { color: #4caf50; }
+    .fail { color: #f44336; font-weight: bold; }
+  </style>
+</head>
+<body>
+<h1>Shadow clones: where they stand, how they arrive and leave</h1>
+<pre id="out">Running...</pre>
+<script type="module">
+import { CLONES } from '../modules/config.js';
+import { drawClones, lastOut, leaveMs, placeClone } from '../modules/clones.js';
+
+const out = [];
+let passed = 0, failed = 0;
+function assert(desc, actual, expected) {
+  const ok = actual === expected;
+  ok ? passed++ : failed++;
+  out.push(`<span class="${ok ? 'pass' : 'fail'}">${ok ? '✓' : '✗'} ${desc}</span>` +
+    (ok ? '' : `\n  got: ${actual}, expected: ${expected}`));
+}
+
+const view = (center) => ({ left: 0, right: 1000, center, height: 600 });
+const mid = CLONES.map((c) => ({ ...c, ...placeClone(c, view(500)) }));
+
+assert('C1: a small group, not a wall of copies', CLONES.length >= 4 && CLONES.length <= 8, true);
+assert('C2: the list runs from nearest to farthest', CLONES.every((c, i) => !i || c.scale < CLONES[i - 1].scale), true);
+assert('C3: there is real depth: the farthest is at most 60% of the nearest', CLONES.at(-1).scale / CLONES[0].scale <= 0.6, true);
+assert('C4: the nearest reach the bottom edge, so no body ends in mid-air', mid.filter((c) => c.scale > 0.75).map((c) => c.y).join(), '600,600');
+assert('C5: farther ones stand higher up', mid.filter((c) => c.scale < 0.75).every((c) => c.y < 600), true);
+// A head is about 0.16 of the picture height wide at full size. Nobody covers anybody's face, the player's included.
+for (const [name, center] of [['in the middle', 500], ['left of the middle', 400], ['right of the middle', 600]]) {
+  const heads = [{ x: center, scale: 1 }, ...CLONES.map((c) => ({ scale: c.scale, ...placeClone(c, view(center)) }))];
+  const gap = Math.min(...heads.flatMap((a, i) => heads.slice(i + 1).map((b) => Math.abs(a.x - b.x) - 600 * 0.08 * (a.scale + b.scale))));
+  assert(`C6: player ${name}: every face is clear of the others`, gap > 0, true);
+  assert(`C7: player ${name}: everyone stands inside the picture`, heads.every((c) => c.x > 0 && c.x < 1000), true);
+}
+assert('C7b: player at the edge: everyone still stands inside the picture', [20, 980].every((center) => CLONES.every((c) => { const { x } = placeClone(c, view(center)); return x > 0 && x < 1000; })), true);
+assert('C8: nobody is out before the first arrives', [lastOut(CLONES[0].delay - 1), leaveMs(CLONES[0].delay - 1)].join(), '0,0');
+assert('C9: once all are out, the last to come is the first to go', lastOut(9e9), CLONES.at(-1).delay);
+assert('C10: leaving early is quicker', leaveMs(CLONES[1].delay) < leaveMs(9e9), true);
+
+// Drawn for real: a red block stands in for the player.
+const person = Object.assign(document.createElement('canvas'), { width: 1000, height: 600 }), stage = Object.assign(document.createElement('canvas'), { width: 1000, height: 600 });
+const pg = person.getContext('2d'), g = stage.getContext('2d', { willReadFrequently: true });
+pg.fillStyle = '#f00'; pg.fillRect(470, 100, 60, 500);
+const red = (c) => { const { x, y } = placeClone(c, view(500)), d = g.getImageData(x, y - 600 * c.scale * 0.6, 1, 1).data; return d[3] === 255 ? d[0] : 0; };
+const draw = (here, gone) => { g.clearRect(0, 0, 1000, 600); drawClones(g, person, view(500), here, gone, true); };
+const shown = () => CLONES.filter((c) => red(c) > 0).length;
+draw(9000, -1);
+assert('C11: all of them are solid, not see-through', CLONES.every((c) => red(c) > 100), true);
+assert('C12: farther ones are darker', red(CLONES.at(-1)) < red(CLONES[0]), true);
+draw(CLONES[1].delay + 300, -1);
+assert('C13: they arrive one after the other', shown(), 2);
+const last = CLONES.at(-1).delay;
+draw(9000, last - CLONES[2].delay - 10);
+assert('C14: and leave farthest first', [shown(), red(CLONES[2]) > 0].join(), '3,true');
+draw(9000, leaveMs(9000));
+assert('C15: in the end nobody is left', shown(), 0);
+
+out.push(`\n─────\n${passed} passed, ${failed} failed`);
+document.getElementById('out').innerHTML = out.join('\n');
+</script>
+</body>
+</html>

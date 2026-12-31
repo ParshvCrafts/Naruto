@@ -87,6 +87,7 @@ const runs = {
     await p.keyboard.press('p'); await mode(p, 'JUTSU_RASENGAN'); await sound(p, 'rasengan');
     await p.keyboard.press('p'); await mode(p, 'IDLE');
     await p.keyboard.press('k'); await mode(p, 'JUTSU_SHADOW_CLONE');
+    await p.waitForTimeout(2400);
     await p.keyboard.press('g'); await mode(p, 'IDLE');
     await sound(p, '');
   },

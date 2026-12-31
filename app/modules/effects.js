@@ -3,7 +3,8 @@ import { log } from './log.js';
 import { RASENGAN, CHIDORI, FIREBALL, SHARINGAN, CHAKRA_DEFAULT, AUDIO, CLONES } from './config.js';
 import { normGain } from './audio-norm.js';
 import { frameK } from './anim.js';
-import { drawChidori, drawFire, drawPuff, drawRasengan, glow } from './fx-draw.js';
+import { drawChidori, drawFire, drawRasengan, glow } from './fx-draw.js';
+import { drawClones, lastOut, leaveMs } from './clones.js';
 import { startLoop } from './loop-sound.js';
 import { withRetry } from './retry.js';
 
@@ -112,9 +113,7 @@ export default class Effects {
     this._chakraActive   = false;
     this._cloneStartTime = null;
 
-    this._CLONE_DEFS = CLONES.map(def => ({ ...def }));   // copies: each keeps its own smoke state
-
-    this._activeSmokes  = [];
+    this._centerX        = 0.5;    // the player's middle (fraction of the raw picture), smoothed
 
     this._sounds   = {};
     this._norm     = {};     // name → loudness-normalising gain (measured at decode)
@@ -127,7 +126,6 @@ export default class Effects {
     this._releasePending       = false;
     this._releaseStartTime     = 0;
     this._releaseOnComplete    = null;
-    this._maxDisappearDelay    = 0;
 
     // Jutsu effects. Raw x runs right-to-left on the mirrored canvas, so a jet pointing at
     // raw -x (angle π) leaves the mouth towards the viewer's right.
@@ -163,7 +161,7 @@ export default class Effects {
    */
   needsSegmentation() {
     return this._chakraActive || this._releasePending ||
-           this._cloneStartTime !== null || this._activeSmokes.length > 0;
+           this._cloneStartTime !== null;
   }
 
   // ── Rasengan API ─────────────────────────────────────────────────
@@ -267,7 +265,6 @@ export default class Effects {
       this._releaseOnComplete = null;
       this._chakraActive   = false;
       this._cloneStartTime = null;
-      this._activeSmokes   = [];
       this._particles      = [];
     }
 
@@ -296,7 +293,12 @@ export default class Effects {
     const person = segMask ? this._extractPerson(videoEl, segMask, w, h) : null;
 
     // Layers 2-3: clones + smoke (pass pre-extracted person)
-    this._drawClones(person, w, h);
+    if (person && this._cloneStartTime) {
+      if (this._face) this._centerX += 0.15 * (this._face[1].x - this._centerX);   // nose tip
+      const now = performance.now();
+      drawClones(ctx, person, { left: 0, right: w, center: this._centerX * w, height: h }, now - this._cloneStartTime,
+        this._releasePending ? now - this._releaseStartTime : -1);
+    }
     if (this._releasePending) this._checkReleaseComplete();
 
     // Layer 4: chakra aura
@@ -334,15 +336,13 @@ export default class Effects {
     this._releasePending    = false;
     this._releaseOnComplete = null;
 
-    // Reset per-clone state so smokes spawn fresh on re-trigger
-    this._CLONE_DEFS.forEach(def => { def._smokeDone = false; def._notYetSpawned = false; });
-    this._activeSmokes   = [];
+    if (this._face) this._centerX = this._face[1].x;
     this._cloneStartTime = performance.now();
     this._flashOpacity   = 0.8;
     this._chakraActive   = true;
     this._playSound('activation', 0.8);
     this._playSound('kage_bunshin_no_jutsu', 0.9, this._sounds.activation?.duration);
-    this._CLONE_DEFS.forEach(def => {
+    CLONES.forEach(def => {
       const id = setTimeout(() => this._playSound('clone_pop', 0.3), def.delay);
       this._cloneTimeouts.push(id);
     });
@@ -352,7 +352,7 @@ export default class Effects {
   /**
    * Begin sequential clone disappearance in reverse spawn order.
    * Clones with the highest spawn delay (last to appear) vanish first.
-   * Calls onComplete() after all clones have faded (~2450ms).
+   * Calls onComplete() after all clones have left.
    * @param {function} onComplete  Called when animation ends — caller should call engine.reset() here
    */
   /** @returns {boolean} true if a release animation started; false if nothing to release. */
@@ -363,26 +363,17 @@ export default class Effects {
     this._cloneTimeouts.forEach(id => clearTimeout(id));
     this._cloneTimeouts = [];
 
-    const maxDelay = Math.max(...this._CLONE_DEFS.map(d => d.delay));
-    const minDelay = Math.min(...this._CLONE_DEFS.map(d => d.delay));
-    const elapsedAtRelease = this._cloneStartTime ? performance.now() - this._cloneStartTime : 0;
-    this._CLONE_DEFS.forEach(def => {
-      def._disappearDelay   = maxDelay - def.delay;   // 0 = vanish immediately
-      def._releaseSmokeDone = false;
-      def._notYetSpawned    = def.delay > elapsedAtRelease;  // skip clones not yet visible
-    });
-    this._maxDisappearDelay  = maxDelay - minDelay;   // = 2250
+    const last = lastOut(performance.now() - (this._cloneStartTime ?? Infinity));
     this._releaseStartTime   = performance.now();
     this._releasePending     = true;
     this._releaseOnComplete  = onComplete;
     if (PLAY_RELEASE_SOUND) {
       // Play clone_pop for each visible clone at the moment it starts disappearing.
       // This reuses _cloneTimeouts so they can be cancelled on re-trigger.
-      this._CLONE_DEFS.forEach(def => {
-        if (!def._notYetSpawned) {
-          const id = setTimeout(() => this._playSound('clone_pop', 0.4), def._disappearDelay);
-          this._cloneTimeouts.push(id);
-        }
+      CLONES.forEach(def => {
+        if (def.delay > last) return;
+        const id = setTimeout(() => this._playSound('clone_pop', 0.4), last - def.delay);
+        this._cloneTimeouts.push(id);
       });
     }
     console.log('[effects] release triggered — clones fading in reverse order');
@@ -391,13 +382,12 @@ export default class Effects {
 
   _checkReleaseComplete() {
     const releaseElapsed = performance.now() - this._releaseStartTime;
-    if (releaseElapsed < this._maxDisappearDelay + 200) return;
+    if (releaseElapsed < leaveMs(this._releaseStartTime - this._cloneStartTime)) return;
 
     // All clones faded — clean up and notify caller
     this._releasePending   = false;
     this._chakraActive     = false;
     this._cloneStartTime   = null;
-    this._activeSmokes     = [];
     this._particles        = [];
     if (this._releaseOnComplete) {
       this._releaseOnComplete();
@@ -433,74 +423,6 @@ export default class Effects {
     pctx.drawImage(videoEl, 0, 0, w, h);
     pctx.globalCompositeOperation = 'source-over';
     return this._personCanvas;
-  }
-
-  _drawClones(person, w, h) {
-    if (!this._cloneStartTime) return;
-    const now     = performance.now();
-    const elapsed = now - this._cloneStartTime;
-    const ctx     = this._ctx;
-    const S       = h / 720;              // vertical px offsets authored at 720p
-    const smokeDX = 40 * S;               // smoke L/R offset from clone center
-
-    const releaseElapsed = this._releasePending ? now - this._releaseStartTime : -1;
-
-    this._CLONE_DEFS.forEach(def => {
-      if (elapsed < def.delay) return;
-
-      const cx = w / 2 + def.xFrac * (w / 2);  // screen x of this clone's body center
-      const cy = h / 2 + def.y * S;            // body center y (def.y scaled)
-
-      const fadeElapsed = elapsed - def.delay;
-      let   opacity     = Math.min(1, fadeElapsed / 300);   // 300ms fade-in per clone
-
-      if (this._releasePending) {
-        if (def._notYetSpawned) return;   // skip clones that hadn't appeared when release triggered
-        // Fade out in reverse order: each clone starts fading at its _disappearDelay
-        const fadeOutElapsed = releaseElapsed - def._disappearDelay;
-        const fadeOut        = Math.max(0, Math.min(1, fadeOutElapsed / 200));
-        opacity              = opacity * (1 - fadeOut);
-
-        // Spawn dismissal smoke once when this clone's fade-out begins
-        if (!def._releaseSmokeDone && releaseElapsed >= def._disappearDelay) {
-          def._releaseSmokeDone = true;
-          this._spawnSmoke(cx - smokeDX, cy, def.scale, now);
-          this._spawnSmoke(cx + smokeDX, cy, def.scale, now);
-        }
-      } else {
-        // Normal spawn: spawn smoke once when clone first appears
-        if (!def._smokeDone) {
-          def._smokeDone = true;
-          this._spawnSmoke(cx - smokeDX, cy, def.scale, now);
-          this._spawnSmoke(cx + smokeDX, cy, def.scale, now);
-        }
-      }
-
-      if (opacity <= 0 || !person) return;
-      ctx.save();
-      ctx.globalAlpha = opacity * 0.85;
-      ctx.translate(cx, cy);
-      ctx.scale(def.scale, def.scale);
-      ctx.drawImage(person, -w / 2, -h / 2);
-      ctx.restore();
-    });
-
-    this._drawSmokes(now, w, h);
-  }
-
-  _spawnSmoke(x, y, scale, now) {
-    this._activeSmokes.push({ x, y, scale, seed: Math.floor(Math.random() * 1e6), startTime: now });
-  }
-
-  _drawSmokes(now, w, h) {
-    const LIFE_MS = 700, SIZE = 230;       // px at 720p
-    const S = h / 720;
-    this._activeSmokes = this._activeSmokes.filter(smoke => {
-      const u = (now - smoke.startTime) / LIFE_MS;
-      if (u >= 1) return false;
-      drawPuff(this._ctx, smoke.x, smoke.y, SIZE * smoke.scale * S, u, smoke.seed);
-      return true;
-    });
   }
 
   /** Ignition: a quick warm flash from the mouth outwards. */
