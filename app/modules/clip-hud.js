@@ -47,10 +47,10 @@ export default class ClipHud {
       }
     });
     this._part(c, 'steps', learn && v.steps.length > 1, v, 900, p => p.steps.forEach((s, i) => {
-      const x = 8 + i * 150, y = h / u - 60, now_ = s.state === 'now', done = s.state === 'done';
-      this._box(c, x, y, 144, 60, done ? main : now_ ? '#fff' : INK, false);
+      const step = Math.min(150, (w / u - 16) / p.steps.length), x = 8 + i * step, y = h / u - 60, now_ = s.state === 'now', done = s.state === 'done';
+      this._box(c, x, y, step - 6, 60, done ? main : now_ ? '#fff' : INK, false);
       this._img(c, s.pic, x + 12, y + 8, 44);
-      this._words(c, s.name, x + 64, y + 30, 17, TEXT, done || now_ ? INK : '#fff', 800);
+      if (step > 140) this._words(c, s.name, x + 64, y + 30, 17, TEXT, done || now_ ? INK : '#fff', 800);
     }));
     this._part(c, 'ready', ready, v, 640, p => {
       this._slab(c, p.say.toUpperCase(), { y: h / u - 158, h: 110, size: 44, font: DISPLAY, back: main, ink: INK });

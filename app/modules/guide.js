@@ -18,11 +18,11 @@ const PALM = { pic: 'gestures/palm_right.webp', say: 'Open your right palm', key
 /** Each jutsu: the shapes to hold, the gesture that fires it (`cast`), how to stop it (`end`). */
 export const JUTSU = Object.freeze({
   shadowClone: { name: 'Shadow Clone', who: 'naruto', seals: [CLONE], modes: [Mode.JUTSU_SHADOW_CLONE],
-    end: { say: 'Left hand, two fingers up: send them away', pic: 'signs/release.webp', key: 'g' } },
+    end: { say: 'Left hand, two fingers up to stop', pic: 'signs/release.webp', key: 'g' } },
   rasengan: { name: 'Rasengan', who: 'naruto', seals: [TWO_FINGERS], ready: Mode.RASENGAN_ARMED, readyMs: RASENGAN.ARMED_TIMEOUT_MS,
-    modes: [Mode.JUTSU_RASENGAN], cast: PALM, end: { say: 'Close your hand to end it', key: 'p' } },
+    modes: [Mode.JUTSU_RASENGAN], cast: PALM, end: { say: 'Close your hand to stop', key: 'p' } },
   chidori: { name: 'Chidori', who: 'sasuke', seals: SEQUENCES.chidori, ready: Mode.CHIDORI_READY, readyMs: CHIDORI.READY_TIMEOUT_MS,
-    modes: [Mode.JUTSU_CHIDORI], cast: PALM, end: { say: 'Close your hand to end it', key: 'p' } },
+    modes: [Mode.JUTSU_CHIDORI], cast: PALM, end: { say: 'Close your hand to stop', key: 'p' } },
   fireball: { name: 'Fireball', who: 'sasuke', seals: SEQUENCES.fireball, ready: Mode.FIREBALL_READY, readyMs: MOUTH.READY_TIMEOUT_MS,
     modes: [Mode.JUTSU_FIREBALL], cast: { pic: 'gestures/mouth_open.webp', say: 'Open your mouth wide', key: 'm' },
     end: { say: 'Close your mouth to stop', key: 'm' } },
@@ -83,9 +83,9 @@ export class Coach {
 /**
  * What to show now.
  * @param {{mode:string, who:string|null, coach:{focus:string|null,lost?:boolean,finished?:boolean}, done?:number,
- *   hold:{classId:number,ratio:number}, seen?:number, hands?:boolean, keys?:boolean, waiting?:boolean, letterbox?:boolean}} s
+ *   hold:{classId:number,ratio:number}, seen?:number, hands?:boolean, keys?:boolean, waiting?:false|'camera'|'loading', letterbox?:boolean}} s
  *   done = seals already counted, seen = the shape the tracker reads now, keys = playing by keyboard,
- *   waiting = hand tracking is still loading
+ *   waiting = 'camera' (not on yet) or 'loading' (hand tracking), or false
  * @returns {{phase:'off'|'learn'|'ready'|'cast', id?:string, name?:string, ...}}
  */
 export function guideView({ mode, who, coach, done = 0, hold, seen = NONE, hands = true, keys = false, waiting = false, letterbox = false }) {
@@ -108,12 +108,12 @@ export function guideView({ mode, who, coach, done = 0, hold, seen = NONE, hands
   const fill = hold.classId === now ? Math.min(1, hold.ratio * scale) : 0;
 
   let hint;
-  if (waiting) hint = 'Practise this while hand tracking loads';
+  if (waiting) hint = waiting === 'camera' ? 'This is your first seal' : 'Practise it while hand tracking loads';
   else if (keys) hint = fill > 0 ? 'Holding' : `Press ${seal.key.toUpperCase()} or click the picture`;
   else if (fill > 0) hint = 'Hold it until the name fills';
   else if (coach.lost) hint = `Too slow or a wrong seal. Start again with ${seal.name}`;
   else if (!hands) hint = now === TWO_FINGERS ? 'Raise your left hand' : 'Bring both hands into the picture';
-  else if (seen !== NONE && seen !== now && seen !== j.seals[at - 1] && SEALS[seen]) hint = `That looks like ${SEALS[seen].name}`;
+  else if (seen !== NONE && seen !== now && seen !== j.seals[at - 1] && SEALS[seen]) hint = `That looks like ${SEALS[seen].name}. Check the picture`;
   else if (mode === Mode.IDLE && coach.finished) hint = 'Make two fists to change ninja';
   else hint = now === TWO_FINGERS ? 'Copy this with your left hand' : 'Copy this with both hands';
 

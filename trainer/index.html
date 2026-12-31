@@ -7,7 +7,7 @@
   <meta name="description" content="Record the hand seals with your own hands and train the recogniser in your browser. Nothing is uploaded.">
   <meta name="theme-color" content="#12100f">
   <link rel="icon" href="../assets/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="trainer.css?v=2">
+  <link rel="stylesheet" href="trainer.css?v=3">
 </head>
 <body>
   <header>
@@ -23,7 +23,7 @@
         <div id="rec-badge" class="rec-badge hidden">Recording</div>
         <div id="countdown" class="countdown hidden" role="status"></div>
       </div>
-      <button type="button" id="btn-rec" class="btn main">Record this seal (R)</button>
+      <button type="button" id="btn-rec" class="btn main" disabled>Record this seal (R)</button>
       <div id="sign-ref" class="sign-ref">
         <p class="sign-ref-placeholder">Pick a seal to record.</p>
         <div class="sign-ref-content hidden">
@@ -65,8 +65,8 @@
           </label>
           <label class="train-mode-option">
             <input type="radio" name="train-mode" value="finetune">
-            <span class="train-mode-label">Add to older data</span>
-            <span class="train-mode-hint">Import your saved samples first</span>
+            <span class="train-mode-label">Add to saved samples</span>
+            <span class="train-mode-hint">Import them first</span>
           </label>
         </div>
         <p id="train-status" class="status" role="status">Record at least 150 samples of every seal, and 300 without one.</p>

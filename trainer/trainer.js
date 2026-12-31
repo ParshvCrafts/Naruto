@@ -279,6 +279,7 @@ function selectSign(id) {
   refName.textContent  = sign.label;
   refLabel.textContent = !sign.img ? 'Hands resting, one hand only, pointing, hands half out of the picture. 300 samples or more.'
     : 'Copy this, then press R. Three seconds to get ready, four to record.';
+  document.getElementById('btn-rec').disabled = false;
   refPlaceholder.classList.add('hidden');
   refContent.classList.remove('hidden');
   console.log(`[trainer] selected sign ${id}: ${sign.label}`);

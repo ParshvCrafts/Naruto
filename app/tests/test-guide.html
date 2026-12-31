@@ -44,12 +44,12 @@ assert('A3: every key on screen is the key the app listens to',
 }
 assert('B5: holding a different seal does not fill the meter', view({ hold: { classId: 7, ratio: 0.9 } }).fill, 0);
 assert('B6: before the first seal the other jutsu is offered', view({}).others, ['chidori']);
-assert('B7: a wrong shape is named', view({ seen: 7 }).hint, 'That looks like Ram');
+assert('B7: a wrong shape is named', view({ seen: 7 }).hint, 'That looks like Ram. Check the picture');
 assert('B8: the seal that just counted is not called wrong', view({ mode: Mode.SEQUENCE, done: 1, seen: 5 }).hint, 'Copy this with both hands');
 assert('B9: no hands in the picture', view({ hands: false }).hint, 'Bring both hands into the picture');
 assert('B10: keyboard players get the key', view({ keys: true }).hint, 'Press 6 or click the picture');
 assert('B11: a broken sequence says how to go on', view({ coach: { focus: 'fireball', lost: true } }).hint, 'Too slow or a wrong seal. Start again with Serpent');
-assert('B12: while tracking loads, the seal can already be practised', /while hand tracking loads/.test(view({ waiting: true }).hint), true);
+assert('B12: while tracking loads, the seal can already be practised', /while hand tracking loads/.test(view({ waiting: 'loading' }).hint), true);
 assert('B13: the arming meter is full when the Rasengan arms (500 of 600 ms)',
   guideView({ mode: Mode.IDLE, who: 'naruto', coach: { focus: 'rasengan' }, hold: { classId: 14, ratio: 500 / 600 } }).fill, 1);
 

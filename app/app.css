@@ -12,7 +12,7 @@
   --red: #d92316;
   --main: var(--orange);   /* the current ninja's colour */
   --slant: -9deg;
-  --u: clamp(0.74px, min(100vw / 1440, 100vh / 810), 2px);
+  --u: clamp(0.46px, min(100vw / 1440, 100vh / 810), 2px);
   --text: max(16px, 18 * var(--u));
   --out: cubic-bezier(0.16, 1, 0.3, 1);
   --in: cubic-bezier(0.5, 0, 0.9, 0.4);
@@ -65,7 +65,7 @@ video { object-fit: contain; transform: scaleX(-1); }   /* mirrored like the can
 #hud[data-leaving] .g-end { transform: translateX(-110%); visibility: hidden; transition: transform 200ms var(--in), visibility 0s 200ms; }
 #hud .slab::before { left: calc(-60 * var(--u)); }     /* runs off the edge of the window */
 
-.g-title { top: calc(40 * var(--u)); display: flex; align-items: center; gap: calc(14 * var(--u)); }
+.g-title { top: calc(40 * var(--u)); height: calc(66 * var(--u)); display: flex; align-items: center; gap: calc(14 * var(--u)); }
 .g-title h2 { padding: calc(14 * var(--u)) calc(30 * var(--u)) calc(15 * var(--u)) var(--x); font-size: calc(36 * var(--u)); }
 #g-others { display: flex; }
 #g-others button { position: relative; isolation: isolate; min-height: 44px; padding: 0 1.1em; font-weight: 800; color: #fff; }
@@ -87,7 +87,7 @@ video { object-fit: contain; transform: scaleX(-1); }   /* mirrored like the can
 .g-seal.long { font-size: calc(36 * var(--u)); }
 #g-fill { color: var(--ink); background: #fff; clip-path: polygon(0 0, var(--a, 0%) 0, var(--b, 0%) 100%, 0 100%); transition: clip-path 90ms linear; }
 
-.g-hint { top: calc(520 * var(--u)); max-width: calc(460 * var(--u)); padding: calc(9 * var(--u)) calc(26 * var(--u)) calc(10 * var(--u)) var(--x); }
+.g-hint { top: calc(520 * var(--u)); max-width: max(460 * var(--u), 400px); padding: calc(9 * var(--u)) calc(26 * var(--u)) calc(10 * var(--u)) var(--x); }
 
 .g-steps { bottom: 0; display: flex; gap: calc(6 * var(--u)); list-style: none; padding-left: calc(8 * var(--u)); }
 .g-steps[data-n='1'] { display: none; }
@@ -102,7 +102,8 @@ video { object-fit: contain; transform: scaleX(-1); }   /* mirrored like the can
 
 .g-ready { bottom: calc(48 * var(--u)); padding: calc(22 * var(--u)) calc(44 * var(--u)) calc(30 * var(--u)) var(--x); font-size: calc(50 * var(--u)); text-align: left; display: flex; align-items: center; gap: calc(24 * var(--u)); }
 .g-ready span { max-width: 8.4em; }
-.g-ready kbd { font-size: 0.6em; }
+.g-ready small, .g-end small { font: 800 max(16px, 19 * var(--u))/1.2 'M PLUS 1', sans-serif; text-transform: none; white-space: nowrap; }
+.g-end small { font-weight: 600; color: #cfc7c0; }
 .g-ready i { position: absolute; left: 0; right: 0; bottom: calc(10 * var(--u)); height: calc(8 * var(--u)); margin: 0 calc(34 * var(--u)) 0 var(--x); background: var(--ink); transform-origin: left; }
 #hud[data-phase='ready'] .g-ready i { animation: left var(--ready, 10s) linear forwards; }
 @keyframes left { to { transform: scaleX(0); } }
@@ -119,10 +120,11 @@ video { object-fit: contain; transform: scaleX(-1); }   /* mirrored like the can
 .ctrl:hover::before { background: #3a332f; }
 .ctrl.wide { padding: 0 18px; font-variant-numeric: tabular-nums; }
 .ctrl svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.ctrl.ninja { min-width: 60px; overflow: clip; }
+.ctrl.ninja { min-width: 60px; }
+.ctrl.ninja { gap: 14px; padding-right: 18px; color: var(--ink); }
 .ctrl.ninja::before, .ctrl.ninja:hover::before { background: var(--main); }
-.ctrl.ninja img { width: 60px; height: 48px; object-fit: cover; object-position: 50% 12%; }
-body[data-ninja='naruto'] .ctrl.ninja img { object-position: 42% 14%; scale: 1.25; }
+.ctrl.ninja img { width: 60px; height: 100%; object-fit: cover; object-position: 50% 12%; }
+body[data-ninja='naruto'] .ctrl.ninja img { object-position: 42% 10%; }
 .recording::before, .recording:hover::before { background: var(--red); }
 body.demo-mode .controls { transform: translateY(-160%); opacity: 0; visibility: hidden; }
 body.cursor-hidden, body.cursor-hidden * { cursor: none !important; }
@@ -168,7 +170,7 @@ body[data-screen='start'] #start { visibility: visible; opacity: 1; transform: n
 .s-copy h2 { font-size: calc(72 * var(--u)); }
 .s-copy p { margin: calc(26 * var(--u)) 0 calc(20 * var(--u)); font-size: max(17px, 21 * var(--u)); max-width: 21em; }
 .s-side { position: absolute; bottom: 0; height: 100%; }
-.s-side.naruto { left: 35%; width: 32%; } .s-side.sasuke { left: 69%; width: 31%; }
+.s-side.naruto { left: 35%; width: 32%; z-index: 1; } .s-side.sasuke { left: 69%; width: 31%; }
 .s-side img { position: absolute; bottom: 0; width: auto; max-width: none; transition: transform 300ms var(--out); transform-origin: 50% 100%; }
 .s-side.naruto img { left: calc(-10 * var(--u)); height: min(84%, 50vw); }
 .s-side.sasuke img { right: calc(-40 * var(--u)); height: min(94%, 56vw); }
@@ -197,10 +199,12 @@ body[data-screen='start'] :is(#hud, #controls, #menu) { visibility: hidden; }
 [data-place='full'] .so-title { font-size: calc(68 * var(--u)); }
 [data-place='full'] .so-detail { margin: 1.1em 0 1.6em; font-size: max(17px, 21 * var(--u)); }
 body:has(#status-overlay[data-place='band']:not([hidden])) #hud :is(.g-steps, .g-end) { visibility: hidden; }   /* the band takes their place */
-body:has(#status-overlay[data-place='band']:not([hidden]) .so-actions > :not([hidden])) .g-hint { visibility: hidden !important; }
-.so-bar { display: none; position: absolute; left: calc(-60 * var(--u)); right: 0; bottom: 0; height: calc(8 * var(--u)); overflow: hidden; transform: skewX(var(--slant)); }
+/* …and all of the guide's when it needs an answer. Under a full message nothing else can be reached. */
+body:has(#status-overlay[data-place='band']:not([hidden]) .so-actions > :not([hidden])) #hud,
+body:has(#status-overlay[data-place='full']:not([hidden])) :is(#hud, #controls, #menu) { display: none; }
+.so-bar { display: none; position: absolute; inset: 0 0 0 calc(-60 * var(--u)); overflow: hidden; pointer-events: none; transform: skewX(var(--slant)); }
 .busy .so-bar { display: block; }
-.so-bar::before { content: ''; position: absolute; inset: 0 60% 0 0; background: var(--main); animation: run 1.5s cubic-bezier(0.6, 0, 0.4, 1) infinite; }
+.so-bar::before { content: ''; position: absolute; inset: auto 60% 0 0; height: calc(8 * var(--u)); background: var(--main); animation: run 1.5s cubic-bezier(0.6, 0, 0.4, 1) infinite; }
 @keyframes run { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
 
 /* ── How it works ── */
@@ -225,13 +229,18 @@ body:has(#status-overlay[data-place='band']:not([hidden]) .so-actions > :not([hi
 #help a { color: #fff; text-underline-offset: 0.25em; }
 
 /* ── Tall windows: the picture on top, the guide below it, nothing on top of each other ── */
+@media (max-height: 600px) { .g-steps li { width: calc(100 * var(--u)); padding-left: calc(22 * var(--u)); } .g-steps span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+@media (max-width: 1100px) { .wide-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .ctrl.ninja { padding-right: 0; } }
 @media (max-aspect-ratio: 1/1) {
-  :root { --u: clamp(0.62px, 100vw / 620, 1.3px); --below: min(100vw / var(--cam, 1.7778), 56vh); }
-  .stage { bottom: auto; }
-  #hud, #menu { top: var(--below); }
+  :root { --below: max(100vw / var(--cam, 1.7778), 46vh); --u: clamp(0.42px, min(100vw / 620, (100vh - var(--below)) / 690), 1.3px); }
+  .stage { bottom: auto; height: var(--below); overflow: hidden; justify-content: center; }
+  .canvas-wrap { width: calc(var(--below) * var(--ar)); height: var(--below); }        /* fills the top; only the sides are cut */
+  .g-cast { bottom: auto; top: calc(40 * var(--u)); font-size: calc(60 * var(--u)); } .g-cast.long { font-size: calc(46 * var(--u)); } .g-end { bottom: auto; top: calc(200 * var(--u)); } .g-ready { bottom: auto; top: calc(430 * var(--u)); }
+  #hud, #menu { top: var(--below); } body:has(#menu.open) .controls { visibility: hidden; }
   .g-title { top: calc(24 * var(--u)); } .g-pic { top: calc(100 * var(--u)); } .g-seal { top: calc(412 * var(--u)); } .g-hint { top: calc(508 * var(--u)); max-width: 92vw; }
   .g-steps li { width: calc(94 * var(--u)); padding-left: calc(22 * var(--u)); } .g-steps span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .controls { top: 10px; right: 14px; }
+  .controls { top: calc(var(--below) + 14px); right: 12px; flex-direction: column; align-items: flex-end; } .ctrl.wide:not(.recording) span { display: none; } .ctrl.wide { padding: 0; } .ctrl.recording { padding: 0 12px; }
+  .g-title { flex-wrap: wrap; } #g-others { position: absolute; left: var(--x); top: calc(536 * var(--u)); white-space: nowrap; } #g-others button::before { background: #3a332f; } .m-esc { display: none !important; }
   .s-copy { top: 7%; translate: none; width: auto; right: 7%; left: 7%; } .s-copy h2 { font-size: calc(58 * var(--u)); }
   #start::before { left: 48%; }
   .s-side { height: 52%; } .s-side.naruto { left: 0; width: 50%; } .s-side.sasuke { left: 50%; width: 50%; }
@@ -245,6 +254,6 @@ body:has(#status-overlay[data-place='band']:not([hidden]) .so-actions > :not([hi
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; transition-delay: 0s !important; }
-  .so-bar::before { animation: none; inset: 0; }                       /* a steady bar instead of a running one */
+  .so-bar::before { animation: none; right: 0; }                       /* a steady bar instead of a running one */
   #hud[data-phase='ready'] .g-ready i { animation: none; }
 }

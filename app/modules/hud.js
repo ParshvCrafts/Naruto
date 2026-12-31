@@ -39,7 +39,7 @@ export default class Hud {
     return true;
   }
   _text(id, value) { this._set(id, value, v => { this._el[id].textContent = v; }); }
-  _key(id, value) { this._set(id, value ?? '', v => { this._el[id].hidden = !v; this._el[id].textContent = v.toUpperCase(); }); }
+  _key(id, value) { this._set(id, value ?? '', v => { this._el[id].hidden = !v; this._el[id].textContent = v && `or press ${v.toUpperCase()}`; }); }
 
   setNinja(who) {
     this._set('ninja', who, () => {
@@ -62,7 +62,7 @@ export default class Hud {
       this._set('others', (v.others ?? []).join(), () => {
         this._el['g-others'].replaceChildren(...(v.others ?? []).map(id => {
           const b = document.createElement('button');
-          b.type = 'button'; b.dataset.jutsu = id; b.textContent = JUTSU[id].name;
+          b.type = 'button'; b.dataset.jutsu = id; b.textContent = `Try ${JUTSU[id].name}`;
           return b;
         }));
       });

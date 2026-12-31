@@ -17,7 +17,7 @@ header a { color: inherit; text-underline-offset: 0.25em; }
 
 .container { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(0, 1.25fr); gap: 32px clamp(28px, 4vw, 64px); align-items: start; padding: 36px clamp(20px, 4vw, 56px) 72px; max-width: 1680px; }
 .stage { position: sticky; top: 24px; }
-.video-wrap { position: relative; aspect-ratio: 4 / 3; background: var(--plate); overflow: hidden; }
+.video-wrap { position: relative; aspect-ratio: 4 / 3; max-height: 52vh; width: 100%; background: var(--plate); overflow: hidden; }
 video, #canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 video { visibility: hidden; }                 /* the canvas shows the picture, mirrored */
 .rec-badge { position: absolute; top: 14px; right: 14px; padding: 4px 14px; background: #d92316; font-weight: 800; }
@@ -71,5 +71,6 @@ h2 { font-size: 26px; margin-bottom: 16px; }
 #btn-rec { width: calc(100% - 8px); margin-top: 12px; font-size: 19px; }
 #btn-clear { margin-left: auto; }
 
-@media (max-width: 900px) { .container { grid-template-columns: minmax(0, 1fr); } .stage { position: static; } }
+@media (max-height: 700px) { header { padding-block: 18px 16px; } .container { padding-top: 24px; } }
+@media (max-width: 720px) { .container { grid-template-columns: minmax(0, 1fr); } .stage { position: static; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

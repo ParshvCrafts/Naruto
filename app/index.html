@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="../assets/icon-180.png">
   <link rel="preload" href="fonts/dela-gothic-one.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/m-plus-1.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="app.css?v=11">
+  <link rel="stylesheet" href="app.css?v=12">
 </head>
 <body data-screen="start">
   <!-- One icon family, drawn on a 24 px grid -->
@@ -46,9 +46,9 @@
       <div class="g-seal"><span id="g-label"></span><span id="g-fill" aria-hidden="true"></span></div>
       <p class="g-hint slab ink" id="g-hint"></p>
       <ol class="g-steps" id="g-steps"></ol>
-      <button type="button" class="g-ready slab" id="g-ready"><span id="g-say"></span><kbd id="g-key" hidden></kbd><i id="g-left" aria-hidden="true"></i></button>
+      <button type="button" class="g-ready slab" id="g-ready"><span id="g-say"></span><small id="g-key" hidden></small><i id="g-left" aria-hidden="true"></i></button>
       <div class="g-cast slab" id="g-cast" aria-hidden="true"></div>
-      <button type="button" class="g-end slab ink" id="g-end"><img id="g-end-img" alt="" hidden><span id="g-end-say"></span><kbd id="g-end-key" hidden></kbd></button>
+      <button type="button" class="g-end slab ink" id="g-end"><img id="g-end-img" alt="" hidden><span id="g-end-say"></span><small id="g-end-key" hidden></small></button>
     </div>
     <p id="live" class="sr" role="status" aria-live="polite"></p>
 
@@ -57,11 +57,11 @@
       <h2 class="slab ink">Choose your ninja</h2>
       <button type="button" class="m-side naruto" data-ninja="naruto"><img src="../assets/characters/naruto.webp" alt=""><span class="slab ink">Naruto<i></i></span></button>
       <button type="button" class="m-side sasuke" data-ninja="sasuke"><img src="../assets/characters/sasuke.webp" alt=""><span class="slab ink">Sasuke<i></i></span></button>
-      <div class="m-how slab ink"><span><img src="../assets/gestures/point.webp" alt="">Left hand: point and move</span><span><img src="../assets/gestures/palm_left.webp" alt="">Hold it open to choose</span></div>
+      <div class="m-how slab ink"><span><img src="../assets/gestures/point.webp" alt="">Left hand: point and move</span><span><img src="../assets/gestures/palm_left.webp" alt="">Open your palm to choose</span><span class="m-esc"><kbd>Esc</kbd> Go back</span></div>
     </section>
 
     <nav class="controls" id="controls" aria-label="Controls">
-      <button type="button" id="btn-ninja" class="ctrl ninja" title="Change ninja (two fists, or C)"><img id="ninja-img" src="../assets/characters/naruto.webp" alt=""><span class="sr">Change ninja</span></button>
+      <button type="button" id="btn-ninja" class="ctrl ninja" title="Change ninja (two fists, or C)"><img id="ninja-img" src="../assets/characters/naruto.webp" alt=""><span class="wide-only">Change ninja</span></button>
       <button type="button" id="btn-record" class="ctrl wide" title="Record a clip with sound"><svg><use href="#i-record"/></svg><span id="rec-text">Record</span></button>
       <button type="button" id="btn-sound" class="ctrl" aria-pressed="true" title="Sound (S)"><svg><use href="#i-sound"/></svg><span class="sr">Sound</span></button>
       <button type="button" id="btn-fullscreen" class="ctrl" title="Full screen (F)"><svg><use href="#i-full"/></svg><span class="sr">Full screen</span></button>
@@ -77,8 +77,8 @@
         <p>Make real hand seals at your webcam. Your video never leaves this computer.</p>
         <button type="button" class="link" id="btn-stand-in">No camera? Play with the keyboard</button>
       </div>
-      <button type="button" class="s-side naruto" data-start="naruto"><img src="../assets/characters/naruto.webp" alt="" width="872" height="924" fetchpriority="high"><span class="slab ink"><b>Start with Naruto</b> One seal to learn</span></button>
-      <button type="button" class="s-side sasuke" data-start="sasuke"><img src="../assets/characters/sasuke.webp" alt="" width="708" height="1136"><span class="slab ink"><b>Start with Sasuke</b> Three seals or six</span></button>
+      <button type="button" class="s-side naruto" data-start="naruto"><img src="../assets/characters/naruto.webp" alt="" width="872" height="924" fetchpriority="high"><span class="slab ink"><b>Start with Naruto</b> Easy: one seal</span></button>
+      <button type="button" class="s-side sasuke" data-start="sasuke"><img src="../assets/characters/sasuke.webp" alt="" width="708" height="1136"><span class="slab ink"><b>Start with Sasuke</b> Harder: three seals or six</span></button>
     </section>
 
     <!-- Loading and trouble: camera blocked, missing or lost, offline, tracking stopped (status-overlay.js) -->
@@ -101,9 +101,9 @@
     <dl class="keys">
       <div><dt>Change ninja</dt><dd>Two fists <kbd>C</kbd></dd></div>
       <div><dt>Next jutsu</dt><dd><kbd>Left</kbd> <kbd>Right</kbd></dd></div>
-      <div><dt>End the jutsu</dt><dd><kbd>R</kbd></dd></div>
+      <div><dt>Stop any jutsu</dt><dd><kbd>R</kbd></dd></div>
       <div><dt>Hide the buttons to film</dt><dd><kbd>D</kbd></dd></div>
-      <div><dt>Cinema bars</dt><dd><kbd>B</kbd></dd></div>
+      <div><dt>Widescreen bars</dt><dd><kbd>B</kbd></dd></div>
       <div><dt>Full screen, sound</dt><dd><kbd>F</kbd> <kbd>S</kbd></dd></div>
     </dl>
     <p class="fine">Seals not reading? Light your hands from the front, keep both in the picture, and hold still for a second.

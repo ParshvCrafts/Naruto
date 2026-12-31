@@ -89,12 +89,14 @@ async function init() {
     if (key === 'r') releaseActiveJutsu();
   }
   const hud = new Hud({
-    onKey: pressKey,
+    // A click only opens the palm or mouth: the second half of a double click must not close it again.
+    onKey: key => { if (!(key === 'p' && debug.isRightPalmSim()) && !(key === 'm' && debug.isMouthOpenSim())) pressKey(key); },
     onEnd: () => pressKey('r'),
     onPick: id => { coach.pick(id); showGuide(); },
   });
 
   let byKeys = false;        // the last seal came from the keyboard, so name the keys
+  let cameraOn = false;      // the camera has started at least once
   let tracking = false;      // the first frame has been through hand tracking
   let lastHandAt = -Infinity;
   let letterbox = false;
@@ -110,7 +112,7 @@ async function init() {
       seen: steady.step(confidence >= ENGINE.CONF_MIN ? classId : ENGINE.NONE_CLASS),
       hands: now - lastHandAt < 1500,
       keys: !!standIn || byKeys,
-      waiting: !tracking,
+      waiting: !tracking && (cameraOn ? 'loading' : 'camera'),
     });
     const menu = cs.view(now);
     hud.update(view, now);
@@ -538,7 +540,9 @@ async function init() {
     h.setOptions({ modelComplexity: 1, smoothLandmarks: true, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
     // MediaPipe may swallow or rethrow errors from its callback, so catch our own here.
     h.onResults(r => { if (!standIn) try { onResults(r); } catch (err) { frameFailed('frame', err); } });
-    await h.initialize?.();
+    let timer;
+    await Promise.race([h.initialize?.(), new Promise((_, no) => { timer = setTimeout(no, CAMERA.FIRST_FRAME_MS, new Error('hand tracking did not start in time')); })])
+      .finally(() => clearTimeout(timer));
     await model;
     holistic = h;
     visionReadyAt = performance.now();
@@ -666,6 +670,11 @@ async function init() {
     if (cs.isActive()) cs.handleKey('Escape');
     else if (state.canOpenCarousel()) cs.handleKey('c');
     else if (state.isJutsuActive()) pressKey('r');   // end the jutsu first; a second click opens the menu
+    else if (state.is(Mode.SEQUENCE) || state.isReady()) {   // a click is on purpose, so give up the seals made so far
+      engine.reset();
+      if (state.is(Mode.SEQUENCE)) state.exitSequence(); else if (state.is(Mode.RASENGAN_ARMED)) state.disarm(); else state.expireReady();
+      cs.handleKey('c');
+    }
   });
   document.getElementById('menu').addEventListener('click', e => {
     const side = e.target.closest('[data-ninja]');
@@ -709,6 +718,7 @@ async function init() {
   // start / retry on error / auto-reconnect when frames stop / one-time 720p fallback.
   let dims = cameraDims();
   let starting = false;
+  let attempt = 0;
   let cameraStartedAt = 0;
   const camera = new CameraLoop(video, {
     getUserMedia: async want => {
@@ -750,9 +760,12 @@ async function init() {
   async function startCamera({ auto = false } = {}) {
     if (starting) return false;
     starting = true;
+    const mine = ++attempt;      // switching to the drawn figure abandons an attempt still waiting for permission
     camera.setResolution(dims.width, dims.height);
     try {
       await camera.start();
+      if (mine !== attempt) return false;
+      cameraOn = true;
       cameraStartedAt = performance.now();
       // Restarts get a fresh grace period (models are already warm, so frames come fast).
       if (watchdog.sinceLastFrame(cameraStartedAt) > 0) watchdog.frame(cameraStartedAt);
@@ -765,6 +778,7 @@ async function init() {
         ? new FpsFallback(CAMERA.FALLBACK, cameraStartedAt) : null;
       return true;
     } catch (err) {
+      if (mine !== attempt) return false;
       const d = describeCameraError(err);
       log.error('app', `camera failed to start: ${err?.name ?? ''} ${err?.message ?? err}`);
       if (auto && d.kind !== 'denied') return false;   // keep "reconnecting", retry next tick
@@ -772,7 +786,7 @@ async function init() {
         ...(d.kind === 'unsupported' ? {} : { action: 'Try again', onAction: () => begin() }), ...KEYBOARD });
       return false;
     } finally {
-      starting = false;
+      if (mine === attempt) starting = false;
       lastRetry = performance.now();   // space retries from when the attempt ENDED
     }
   }
@@ -831,15 +845,19 @@ async function init() {
     if (visionError) { showVisionError(); return; }
     const allowed = await cameraAllowed();
     overlay.show({ id: 'loading', busy: true, ...(allowed ? { title: 'Starting the camera' }
-      : { title: 'Allow the camera', detail: 'Your browser is asking now. The video stays on this computer.' }) });
+      : { title: 'Allow the camera', detail: 'Your browser is asking now. The video stays on this computer.', ...KEYBOARD }) });
     if (!await startCamera() || standIn) return;
     if (visionError) showVisionError();
-    else if (!tracking) overlay.show({ id: 'loading', busy: true, title: 'Loading hand tracking', detail: 'About ten seconds the first time. Try the seal meanwhile.' });
+    else if (!tracking) {
+      showGuide();
+      overlay.show({ id: 'loading', busy: true, title: 'Loading hand tracking', detail: 'About ten seconds the first time. Try the seal meanwhile.' });
+    }
   }
 
   /** Play with the keyboard; a drawn figure takes the camera's place. */
   function beginStandIn() {
     standIn = new StandIn();
+    attempt++; camera.stop(); starting = false;
     if (!selectedCharacter) cs.choose('naruto');
     applyCharacter(cs.getSelectedCharacter());
     overlay.hide();
@@ -850,6 +868,7 @@ async function init() {
   }
 
   document.getElementById('start').addEventListener('click', e => {
+    if (document.body.dataset.screen !== 'start') return;   // a second click while it slides away
     const side = e.target.closest('[data-start]');
     if (side) {
       cs.choose(side.dataset.start);
@@ -880,7 +899,7 @@ function fillHelp(box) {
     part.className = `h-jutsu ${j.who}`;
     list.append(...j.seals.map(id => item(SEALS[id].pic, SEALS[id].name, SEALS[id].key)));
     if (j.cast) { const li = item(j.cast.pic, j.cast.say, j.cast.key); li.className = 'cast'; list.append(li); }
-    part.append(make('h3', `${j.name}, ${j.who === 'naruto' ? 'Naruto' : 'Sasuke'}`), list);
+    part.append(make('h3', `${j.name}, ${j.who === 'naruto' ? 'Naruto' : 'Sasuke'}`), list, make('p', `${j.end.say}.`));
     return part;
   }));
 }

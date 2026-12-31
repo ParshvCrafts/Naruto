@@ -2,6 +2,7 @@
 //   python serve.py &  then  node tools/run-e2e.mjs      (same setup as run-tests.mjs)
 // The hand tracker is replaced by a stub that reports "no hands", so this checks everything
 // after tracking: seal engine, state machine, effects, menu and error handling.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { chromium } from 'playwright';
 
 const ROOT = process.env.BASE_URL || 'http://localhost:8765';
@@ -10,10 +11,12 @@ const browser = await chromium.launch({
   args: ['--use-gl=swiftshader', '--autoplay-policy=no-user-gesture-required'],
 });
 const problems = [];
+const opened = new AsyncLocalStorage();   // the browser contexts of the flow that is running
 
 async function open(name, { character = 'sasuke', fps = 30, tracking = true, camera = 'ok', cdn = true, wait = tracking } = {}) {
   // A returning visitor has allowed the camera before; a new one (no character) has not.
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, permissions: character ? ['camera'] : [] });
+  opened.getStore().push(ctx);
   const page = await ctx.newPage();
   page.on('pageerror', e => problems.push(`${name}: pageerror ${e.message}`));
   if (!cdn) await page.route('**/cdn.jsdelivr.net/**', r => r.abort());
@@ -48,6 +51,8 @@ const sound = (page, want) => page.waitForFunction(w => Object.keys(window.__nar
 
 /** Which side of the page is the camera's left-hand mark on? Read from a screenshot, so from what a person sees. */
 const markSide = async page => {
+  await page.addStyleTag({ content: '#hud, #start, #status-overlay { display: none !important; }' });   // only the camera picture
+  await page.waitForTimeout(400);
   const png = (await page.screenshot({ clip: { x: 0, y: 200, width: 1280, height: 200 } })).toString('base64');
   return page.evaluate(async src => {
     const img = new Image(); img.src = `data:image/png;base64,${src}`; await img.decode();
@@ -114,6 +119,37 @@ const runs = {
     await title(p, 'The camera is blocked');
     await p.click('.so-second'); await playing(p);
     await p.keyboard.press('2'); await mode(p, 'SEQUENCE');
+  },
+  async 'switching to the keyboard drops a pending camera request'() {
+    const p = await open('pending', { character: null, wait: false });
+    await p.evaluate(() => { navigator.mediaDevices.getUserMedia = () => new Promise(r => { window.__allow = () => r(document.createElement('canvas').captureStream()); }); });
+    await p.click('[data-start=naruto]'); await title(p, 'Allow the camera');
+    await p.click('.so-second'); await playing(p);
+    const before = await p.evaluate(() => document.getElementById('video').srcObject.id);
+    await p.evaluate(() => window.__allow()); await p.waitForTimeout(500);
+    same('the figure stays', await p.evaluate(() => document.getElementById('video').srcObject.id), before);
+    await p.keyboard.press('k'); await mode(p, 'JUTSU_SHADOW_CLONE');
+  },
+  async 'nothing under a full message can be reached, and a double click still casts'() {
+    const blocked = await open('covered', { wait: false, camera: 'NotAllowedError' });
+    await title(blocked, 'The camera is blocked');
+    same('reachable', await blocked.evaluate(() => [...document.querySelectorAll('#hud button, #controls button, #menu button')].filter(b => b.checkVisibility({ visibilityProperty: true })).length), 0);
+    const p = await open('double');
+    for (const k of ['2', '4', '9']) await p.keyboard.press(k);
+    await mode(p, 'CHIDORI_READY'); await p.dblclick('#g-ready'); await mode(p, 'JUTSU_CHIDORI');
+  },
+  async 'the guide fits every window'() {
+    const p = await open('windows');
+    await p.keyboard.press('ArrowRight');   // Fireball: six seals
+    for (const [width, height] of [[1920, 1080], [1366, 768], [1024, 768], [900, 560], [844, 390], [600, 960], [390, 844], [320, 568]]) {
+      await p.setViewportSize({ width, height }); await p.waitForTimeout(500);
+      const bad = await p.evaluate(() => {
+        const box = s => document.querySelector(s).getBoundingClientRect(), all = ['.g-title', '.g-pic', '.g-seal', '.g-hint', '.g-steps'].map(box);
+        const out = all.some(b => b.bottom > innerHeight + 1), clash = all.some((b, i) => i && b.top < all[i - 1].bottom - 1);
+        return out ? 'off screen' : clash ? 'overlap' : '';
+      });
+      if (bad) throw new Error(`${width}x${height}: ${bad}`);
+    }
   },
   async 'a blocked camera can be tried again'() {
     const p = await open('retry', { wait: false, camera: 'NotAllowedError' });
@@ -215,11 +251,12 @@ const runs = {
 };
 // A few at a time: every page draws effects, and an overloaded computer makes timings meaningless.
 const todo = Object.entries(runs);
-await Promise.all(Array.from({ length: 6 }, async () => {
+await Promise.all(Array.from({ length: 3 }, async () => {
   while (todo.length) {
-    const [name, run] = todo.shift();
-    try { await run(); console.log(`ok    ${name}`); }
+    const [name, run] = todo.shift(), mine = [];
+    try { await opened.run(mine, run); console.log(`ok    ${name}`); }
     catch (e) { problems.push(`${name}: ${e.message.split('\n')[0]}`); console.log(`FAIL  ${name}`); }
+    await Promise.all(mine.map(c => c.close()));   // a finished page would keep drawing and slow the others
   }
 }));
 await browser.close();
