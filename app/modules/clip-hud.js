@@ -108,7 +108,7 @@ export default class ClipHud {
         const on = menu.id === id, left = id === 'naruto', wide = W * (on ? 0.25 : 0.18), pic = this._pic(`characters/${id}.webp`);
         c.save();
         c.translate((left ? -1 : 1) * out * W * 0.35 * u, 0);
-        if (!on) c.globalAlpha = 0.75;
+        if (!on) c.filter = 'brightness(0.62) saturate(0.7)';   // as in app.css
         this._box(c, left ? -200 : W - wide, 0, left ? wide + 200 : wide + 200, H, MAIN[id], false);
         if (pic) { const ph = H * size, pw = ph * pic.naturalWidth / pic.naturalHeight; c.drawImage(pic, (left ? -40 : W + 50 - pw) * u, (H - ph) * u, pw * u, ph * u); }
         c.font = `400 ${36 * u}px ${DISPLAY}`;
