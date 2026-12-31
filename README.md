@@ -1,23 +1,19 @@
-# Naruto Jutsu — real-time hand-seal recognition in the browser
+# Naruto Jutsu: real-time hand-seal recognition in the browser
 
 [![Live demo](https://img.shields.io/badge/demo-try%20it%20live-ff6b00)](https://parshvcrafts.github.io/Naruto/)
 [![tests](https://github.com/ParshvCrafts/Naruto/actions/workflows/tests.yml/badge.svg)](https://github.com/ParshvCrafts/Naruto/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-> Weave Naruto hand seals in front of your webcam and cast the jutsu: Shadow Clones, Rasengan, Chidori,
-> the Uchiha Fireball and the Sharingan. Everything runs locally in the browser; no server, no install.
+> Make real Naruto hand seals in front of your webcam and cast the jutsu: Shadow Clone, Rasengan, Chidori and
+> Fireball. Everything runs in the browser; no server, no install.
 
-**[Try it live →](https://parshvcrafts.github.io/Naruto/)** (desktop Chrome or Edge, allow the camera; video never
-leaves your machine). The seal model was trained mostly on my hands, so if a seal won't register for you, every seal and
-gesture also has a keyboard key (table below).
+**[Try it live](https://parshvcrafts.github.io/Naruto/)** (desktop Chrome or Edge; your video never leaves your computer).
+Pick a ninja and the app shows you the first seal. No camera, or a seal that won't register? Everything also works with
+the keyboard and mouse.
 
-<!-- Hero clip: record with the app's own recorder (see "Recording a demo"), then
-     ffmpeg -i demo.mp4 -vf "fps=15,scale=720:-1:flags=lanczos" -loop 0 assets/readme/hero.gif
-     and add:  ![Demo](assets/readme/hero.gif)  -->
-
-![Fireball in progress: the detected seal (Boar, 99% confidence) and the 6-seal Fireball sequence with 4 seals done](assets/readme/hud-sequence.png)
-<sub>The app's own HUD mid-Fireball: current seal with confidence, and the sequence so far. Captured headlessly with a
-simulated camera and keyboard-injected seals, so no hands in frame.</sub>
+![Mid-Fireball: the seal to copy, its name filling while it is held, and three of six seals done](assets/readme/guide.jpg)
+![The Chidori in an open palm, with its name on a slanted title card](assets/readme/chidori.jpg)
+<sub>The real app with a simulated camera: the person is a generated picture and the seals were pressed on the keyboard.</sub>
 
 **What it shows:** a custom-trained hand-sign classifier, a real-time computer-vision pipeline, a
 state machine that turns noisy per-frame predictions into deliberate actions, and canvas effects
@@ -36,8 +32,11 @@ anchored to your hands, mouth and eyes.
 - **Effects anchored to the body.** Lightning, wind and fire drawn in code at the palm (Rasengan, Chidori) or
   the mouth (Fireball), procedural Sharingan eyes on face landmarks, and Shadow Clones built from a live selfie-
   segmentation cutout of you.
-- **Built to survive a live demo.** Camera unplugged → automatic reconnect. Camera blocked, offline CDN or missing
-  model → a clear on-screen message and a retry. On a slow laptop it drops from 1080p to 720p by itself (only between
+- **Teaches itself.** One big picture shows the next seal, its name fills while you hold it, and a short line says what is
+  missing ("Bring both hands into the picture", "That looks like Tiger"). After each cast it moves on to a jutsu you
+  have not tried.
+- **Built to survive a live demo.** Camera unplugged: it reconnects by itself. Camera blocked, missing or offline: a clear
+  message, a retry, and a drawn figure to play with instead. On a slow laptop it drops from 1080p to 720p by itself (only between
   jutsu). Animations run at the same speed at any frame rate.
 - **Every gesture has a keyboard fallback** that goes through the same code path, so a demo never depends on one seal.
 - **Tested.** Browser test pages for the engine, seal timing, state machine, gesture rules, camera health, recorder and
@@ -48,18 +47,18 @@ anchored to your hands, mouth and eyes.
 
 | Character | Jutsu | How to cast | Keyboard |
 |---|---|---|---|
-| Naruto | **Shadow Clone** | Hold the cross seal (Kage Bunshin) for a moment: six clones burst from smoke, some beside you and some behind | `k` |
-| Naruto | Release clones | Left hand: index + middle up, others curled | `g` |
-| Naruto | **Rasengan** | Release sign with the left hand, then open your right palm; close the fist to end | `g`, then `p` / `p` |
-| Sasuke | **Chidori** | Ox → Hare → Monkey, then open your right palm | `2 4 9`, then `p` / `p` |
-| Sasuke | **Fireball** | Serpent → Ram → Monkey → Boar → Horse → Tiger, then open your mouth | `6 8 9 = 7 3`, then `m` / `m` |
-| Sasuke | **Sharingan** | Automatic when Sasuke is selected | — |
+| Naruto | **Shadow Clone** | Hold the Clone seal for a moment: six clones burst from smoke, some beside you and some behind | `k` |
+| Naruto | Send the clones away | Left hand: index and middle finger up, others curled | `g` |
+| Naruto | **Rasengan** | The same two fingers, then open your right palm; close the hand to end it | `g`, then `p` / `p` |
+| Sasuke | **Chidori** | Ox, Hare, Monkey, then open your right palm | `2 4 9`, then `p` / `p` |
+| Sasuke | **Fireball** | Serpent, Ram, Monkey, Boar, Horse, Tiger, then open your mouth | `6 8 9 = 7 3`, then `m` / `m` |
+| Sasuke | **Sharingan** | By itself while you play Sasuke | |
 
-Pick a character first: make two fists, point your left index finger and move it to browse, hold your left palm open
-to choose, thumb up to close (keyboard: `c`, arrows, `Enter`). No character = no jutsu.
+To change ninja, make two fists, point with your left hand and move it to the other side, then hold that hand open. Or
+press `c`, an arrow and `Enter`, or click the portrait at the top right.
 
-Other keys: `r` release the active jutsu · `d` demo mode (hides controls, cursor, fps) · `b` cinematic bars ·
-`f` fullscreen · `l` debug strip · seal keys `1`–`9`, `0`, `-`, `=` inject seals 0–11.
+Other keys: left and right arrows change the jutsu being taught · `r` ends a jutsu · `s` sound · `h` help · `d` hides the
+buttons for filming · `b` cinema bars · `f` full screen · `l` state and frame rate · `1`–`9`, `0`, `-`, `=` are seals 0–11.
 
 ## Run it
 
@@ -68,7 +67,7 @@ cd naruto-jutsu
 python serve.py            # no-cache local server on port 8765
 ```
 
-Open **http://localhost:8765/app/** in Chrome or Edge and allow the camera. (Opening the HTML as a `file://` URL
+Open **http://localhost:8765/app/** in Chrome or Edge, pick a ninja and allow the camera. (Opening the HTML as a `file://` URL
 does not work: MediaPipe needs an HTTP origin.) Add `?debug=1` to the URL for the state/fps strip and test hooks.
 
 ## How it works
@@ -85,17 +84,19 @@ flowchart LR
   GES --> ST
   GES --> CAR[character-select.js]
   ST --> FX[effects.js<br/>clones, lightning, fire, Sharingan]
-  ST --> HUD[hud.js<br/>signs, sequence, splash]
-  FX --> REC[recorder.js<br/>canvas + HUD + SFX → webm]
-  HUD --> REC
+  ST --> GUI[guide.js<br/>what to show now]
+  GUI --> HUD[hud.js<br/>the page]
+  GUI --> CLIP[clip-hud.js<br/>the same, for recordings]
+  FX --> REC[recorder.js<br/>picture + guide + sound → webm]
+  CLIP --> REC
 ```
 
 Each frame: Holistic returns hand, face and pose landmarks → each hand is wrist-centred and scale-normalised into a
 126-value vector → the MLP predicts a seal → geometric rules settle the look-alikes → the engine counts a seal once it
 has been held for 0.6 seconds at ≥ 0.90 confidence (≥ 0.60 for the seal a sequence is waiting for; a wrong seal needs
 1.5 seconds to break a sequence) → the state machine (IDLE, CAROUSEL, SEQUENCE,
-per-jutsu READY/ARMED, JUTSU_*, RELEASING) decides what may happen next → effects and HUD render on two stacked canvases, scaled by the
-real camera resolution. All tunables live in `app/modules/config.js`.
+per-jutsu READY/ARMED, JUTSU_*, RELEASING) decides what may happen next → effects are drawn on a canvas
+at camera resolution, and the guide is ordinary HTML on top, so its text is sharp on any screen. All tunables live in `app/modules/config.js`.
 
 ## Training story
 
@@ -115,26 +116,26 @@ real camera resolution. All tunables live in `app/modules/config.js`.
 
 | ID | Seal | ID | Seal | ID | Seal |
 |---|---|---|---|---|---|
-| 0 | Rat (子) | 5 | Serpent (巳) | 10 | Dog (戌) |
-| 1 | Ox (丑) | 6 | Horse (午) | 11 | Boar (亥) |
-| 2 | Tiger (寅) | 7 | Ram (未) | 12 | Shadow Clone |
-| 3 | Hare (卯) | 8 | Monkey (申) | 13 | None |
-| 4 | Dragon (辰) | 9 | Bird (酉) | | |
+| 0 | Rat | 5 | Serpent | 10 | Dog |
+| 1 | Ox | 6 | Horse | 11 | Boar |
+| 2 | Tiger | 7 | Ram | 12 | Clone |
+| 3 | Hare | 8 | Monkey | 13 | None |
+| 4 | Dragon | 9 | Bird | | |
 
 ![All 12 hand seals](assets/signs/all_hand_signs.webp)
 
 ### Train your own model
 
-1. Open **http://localhost:8765/trainer/**, click a sign, press **R**: 3-second countdown, then 4 seconds of capture.
-2. Record several takes per sign at different distances and angles until each card shows its target
-   (150 per sign, 300 for None: hands at rest, one hand, off-screen).
-3. **Train** (shows held-out accuracy), then **Save Model** and put `gesture-model.json` +
+1. Open **http://localhost:8765/trainer/**, pick a seal, press **R**: 3 seconds to get ready, then 4 seconds of recording.
+2. Record several takes per seal at different distances and angles until each card shows its target
+   (150 per seal, 300 for "No seal": hands at rest, one hand, out of the picture).
+3. **Train** (shows accuracy on held-out samples), then **Save the model** and put `gesture-model.json` +
    `gesture-model.weights.bin` into `models/`. Reload the app.
 
 ## Recording a demo
 
-Click **⏺ Record**, press `d` for demo mode, perform, press `d` again and click **⏹ Stop**. The `.webm` contains
-the effects, the HUD and the sound, never the controls bar. Convert for LinkedIn with
+Click **Record**, press `d` to hide the buttons, perform, press `d` again and click **Stop**. The clip has the picture, the
+effects, the seals and the sound, but no buttons or key names. To turn it into MP4:
 `ffmpeg -i in.webm -c:v libx264 -crf 20 -c:a aac out.mp4`.
 
 ## Testing
@@ -152,7 +153,8 @@ node tools/run-tests.mjs
 ```
 
 It also loads the app with a simulated camera and fails on any console error or missing file.
-`node tools/run-e2e.mjs` then casts every jutsu in the real app, including Fireball at 6 fps.
+`node tools/run-e2e.mjs` then plays the real app: a first visit, every jutsu (Fireball at 6 fps), the whole game by mouse
+without a camera, a blocked, missing and unplugged camera, offline, and a recording that must contain the guide.
 
 ## Project layout
 
@@ -161,7 +163,7 @@ app/            real-time app: app.js (main loop), modules/ (one concern each), 
 trainer/        in-browser data collection + training (dataset.js holds the split/augment/import logic)
 landmark-collector/   raw-landmark recorder for look-alike seals, evaluation and Keras export (browser + Python)
 models/         trained model + recorded samples
-assets/         seal images, character cards, smoke sprites, effect clips, sounds
+assets/         seal and gesture pictures, character pictures, sounds
 tools/          headless test runners used by CI
 serve.py        dev server (threaded, keep-alive, no-cache)
 ```
@@ -182,7 +184,8 @@ serve.py        dev server (threaded, keep-alive, no-cache)
 
 - Code: MIT (see `LICENSE`). The open-palm distance test follows anime-ar-engine (MIT).
 - Libraries (CDN, pinned): MediaPipe Holistic, Selfie Segmentation and drawing utils (Apache-2.0), TensorFlow.js (Apache-2.0).
+- Fonts: Dela Gothic One and M PLUS 1 (SIL Open Font License, texts in `app/fonts/`).
 - Effects: drawn in code (`app/modules/fx-draw.js`), MIT like the rest.
-- The hand-seal pictures were made for this project.
+- The hand-seal and gesture pictures were made for this project.
 - Naruto, its characters and names belong to Masashi Kishimoto / Shueisha / TV Tokyo; they are used
   here for a non-commercial, educational fan project.
