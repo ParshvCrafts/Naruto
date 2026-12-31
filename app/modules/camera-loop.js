@@ -6,7 +6,7 @@
 // the tracking work. It also shows a blocking alert() when the camera is denied.
 // This loop: one generation at a time, stop() really stops, errors propagate to the caller.
 
-const PLAY_WAIT_MS = 3000;
+const PLAY_WAIT_MS = 6000;   // some webcams need seconds to wake up; restarting them sooner would never end
 
 export default class CameraLoop {
   /**

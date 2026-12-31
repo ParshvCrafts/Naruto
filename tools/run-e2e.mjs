@@ -30,6 +30,7 @@ async function open(name, { character = 'sasuke', fps = 30, tracking = true, cam
     window.__camera = camera;   // 'ok', or the name of the error to fail with
     navigator.mediaDevices.getUserMedia = async () => {
       if (window.__camera === 'silent') return window.__stream = document.createElement('canvas').captureStream(0);   // opens, sends nothing
+      if (window.__camera === 'slow') { const s = document.createElement('canvas'); s.width = 1280; s.height = 720; const g = s.getContext('2d'); window.__opened = (window.__opened ?? 0) + 1; setTimeout(() => setInterval(() => g.drawImage(c, 0, 0), 33), 8000); return window.__stream = s.captureStream(30); }
       if (window.__camera !== 'ok') throw new DOMException('test', window.__camera);
       return window.__stream = c.captureStream(30);
     };
@@ -228,6 +229,12 @@ const runs = {
     await p.waitForFunction(() => window.__stream.getVideoTracks()[0].readyState === 'live', null, { timeout: 10000 });   // it did reopen
     await p.evaluate(() => { window.__camera = 'ok'; });
     await playing(p);
+  },
+  async 'a camera that needs 8 seconds to wake up is left alone until it does'() {
+    const p = await open('slow camera', { camera: 'slow', wait: false });
+    await playing(p);
+    same('times the camera was opened', await p.evaluate(() => window.__opened), 1);
+    await p.keyboard.press('2'); await mode(p, 'SEQUENCE');
   },
   async 'a recording shows the guide'() {
     const p = await open('recording');
