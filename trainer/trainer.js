@@ -1,5 +1,6 @@
 // trainer.js — Naruto Jutsu Trainer (ES module)
 import { splitHoldout, augment, validateImport } from './dataset.js';
+import { watchGraphics, noTrackerPopups, GRAPHICS_OFF } from '../app/modules/graphics.js';
 // CDN globals available: Holistic, Camera, tf, drawConnectors, drawLandmarks, HAND_CONNECTIONS
 // HAND_CONNECTIONS is exported by the @mediapipe/holistic CDN bundle as window.HAND_CONNECTIONS.
 // Defensive fallback ensures no crash if the CDN version changes.
@@ -147,6 +148,7 @@ const RECORD_MS    = 4000;
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
 async function startRecording() {
+  if (graphicsGone) { setStatus(graphicsGone); return; }
   if (selectedSign === null) { setStatus('Pick a seal first.'); return; }
   if (isRecording) return;
   isRecording = true;  // set immediately — prevents re-entrant countdown
@@ -178,12 +180,13 @@ async function startRecording() {
   }
   updateAllCounts();
   const got = samples[recSign].length - before;
-  setStatus(got ? `Recorded ${got} frames for ${SIGNS[recSign].label}.`
+  setStatus(graphicsGone ? graphicsGone : got ? `Recorded ${got} frames for ${SIGNS[recSign].label}.`
                 : `Nothing recorded for ${SIGNS[recSign].label}. Are both hands in the picture?`);
   console.log(`[trainer] take: +${got} samples for sign ${recSign}`);
 }
 
 // --- Camera + MediaPipe bootstrap ---
+let graphicsGone = '';   // why hands can't be read any more
 const holistic = new Holistic({
   locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/holistic@0.5.1675471629/${f}`
 });
@@ -199,7 +202,13 @@ const camera = new Camera(video, {
   onFrame: async () => { await holistic.send({ image: video }); },
   width: 640, height: 480
 });
-camera.start()
+noTrackerPopups();
+const graphics = watchGraphics(() => {
+  camera.stop();
+  setStatus(graphicsGone = 'The graphics driver stopped, so hand tracking did too. Your recordings are kept: reload the page to go on.');
+});
+if (!graphics) setStatus(graphicsGone = `${GRAPHICS_OFF.title}. ${GRAPHICS_OFF.detail}`);
+else camera.start()
   .then(() => console.log('[trainer] camera started'))
   .catch(err => {
     console.error('[trainer] camera failed:', err);

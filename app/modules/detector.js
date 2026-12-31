@@ -12,6 +12,8 @@ export default class Detector {
 
   /** Load the TF.js model, retrying transient network failures. */
   async load(modelPath, retry) {
+    // The network is tiny: the processor reads a seal faster than the graphics card, and keeps working if graphics fail.
+    await tf.setBackend('cpu');
     this.model = await withRetry(() => tf.loadLayersModel(modelPath), retry);
     log.info('detector', 'model loaded');
   }

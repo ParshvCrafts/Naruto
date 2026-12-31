@@ -21,10 +21,13 @@ const browser = await chromium.launch({
 });
 const problems = [];
 let total = 0;
+/** Playwright closes popups silently, so a visitor could see one that no test noticed. */
+const failOnPopup = (page, name) => page.on('dialog', d => { problems.push(`${name}: popup "${d.message()}"`); d.dismiss(); });
 
 async function runPage(file) {
   const page = await browser.newPage();
   page.on('pageerror', e => problems.push(`${file}: pageerror ${e.message}`));
+  failOnPopup(page, file);
   await page.goto(`${ROOT}/app/tests/${file}`);
   let text = '';
   try {
@@ -59,6 +62,7 @@ for (const dir of ['', 'app', 'app/modules', 'trainer', 'trainer/modules']) {
 // App smoke test: fake camera, real model and CDN libraries.
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 page.on('pageerror', e => problems.push(`app: pageerror ${e.message}`));
+failOnPopup(page, 'app');
 page.on('console', msg => { if (msg.type() === 'error') problems.push(`app: console ${msg.text()}`); });
 page.on('response', r => { if (r.status() >= 400) problems.push(`app: HTTP ${r.status()} ${r.url()}`); });
 await page.addInitScript(() => {

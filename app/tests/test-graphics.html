@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><title>Graphics Tests</title>
+<style>body{font-family:monospace;padding:20px;background:#111;color:#eee}.pass{color:#4caf50}.fail{color:#f44336;font-weight:bold}</style></head>
+<body>
+<h1>Graphics check</h1>
+<pre id="out">Running...</pre>
+<script type="module">
+import { watchGraphics, noTrackerPopups, GRAPHICS_OFF } from '../modules/graphics.js';
+const out = []; let passed = 0, failed = 0;
+const assert = (d, a, e) => { const ok = a === e; ok ? passed++ : failed++; out.push(`<span class="${ok ? 'pass' : 'fail'}">${ok ? '✓' : '✗'} ${d}</span>${ok ? '' : `\n  got: ${a}, expected: ${e}`}`); };
+const until = async (f, ms = 3000) => { for (const t = performance.now(); !f() && performance.now() - t < ms;) await new Promise(r => setTimeout(r, 20)); };
+const spy = () => { const c = document.createElement('canvas'), get = c.getContext.bind(c); c.getContext = (...a) => (c.gl = get(...a)); return c; };
+
+{ const none = document.createElement('canvas'); none.getContext = () => null;
+  assert('G1: a browser without WebGL gives null', watchGraphics(() => {}, none), null); }
+{ const old = document.createElement('canvas'), asked = []; old.getContext = t => { asked.push(t); return null; };
+  watchGraphics(() => {}, old);
+  assert('G2: WebGL 1 is tried when 2 is missing', asked.join(), 'webgl2,webgl'); }
+{ let lost = 0; const c = spy(), w = watchGraphics(() => lost++, c);
+  assert('G3: working graphics give a watcher', !!w, true);
+  c.gl.getExtension('WEBGL_lose_context').loseContext(); await until(() => lost);
+  assert('G4: a crash is reported once', lost, 1);
+  w.close(); assert('G5: closing after a crash is harmless', lost, 1); }
+{ let lost = 0; const c = spy(); watchGraphics(() => lost++, c).close();
+  await until(() => c.gl.isContextLost());
+  await new Promise(r => setTimeout(r, 100));
+  assert('G6: closing gives the context back', c.gl.isContextLost(), true);
+  assert('G7: closing is not reported as a crash', lost, 0); }
+{ // Browsers keep about 16 contexts: checking must not use them up.
+  for (let i = 0; i < 40; i++) watchGraphics(() => {})?.close();
+  assert('G8: after 40 checks WebGL is still there', !!watchGraphics(() => {}), true); }
+{ const said = [], win = { alert: m => said.push(m) }; noTrackerPopups(win);
+  let threw = ''; try { win.alert('Failed to create WebGL canvas context when passing video frame.'); } catch (e) { threw = e.message; }
+  assert('G9: the tracker popup becomes an error', /WebGL/.test(threw), true);
+  win.alert('Train the model first');
+  assert('G10: other popups still show', said.join(), 'Train the model first'); }
+assert('G11: the message says what to do', /Close every window/.test(GRAPHICS_OFF.detail), true);
+document.getElementById('out').innerHTML = `${out.join('\n')}\n\n${passed} passed, ${failed} failed`;
+</script>
+</body>
+</html>

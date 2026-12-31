@@ -1,7 +1,7 @@
 // End-to-end runs of the real app with a simulated camera and the keyboard controls.
 //   python serve.py &  then  node tools/run-e2e.mjs      (same setup as run-tests.mjs)
-// The hand tracker is replaced by a stub that reports "no hands", so this checks everything
-// after tracking: seal engine, state machine, effects, menu and error handling.
+// The hand tracker is replaced by a stub that reports "no hands" (except in the graphics runs), so this
+// checks everything after tracking: seal engine, state machine, effects, menu and error handling.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { chromium } from 'playwright';
 
@@ -13,14 +13,15 @@ const browser = await chromium.launch({
 const problems = [];
 const opened = new AsyncLocalStorage();   // the browser contexts of the flow that is running
 
-async function open(name, { character = 'sasuke', fps = 30, tracking = true, camera = 'ok', cdn = true, wait = tracking } = {}) {
+async function open(name, { character = 'sasuke', fps = 30, tracking = true, camera = 'ok', cdn = true, wait = tracking, realTracker = false, graphics = 'ok', path = '/app/?debug=1' } = {}) {
   // A returning visitor has allowed the camera before; a new one (no character) has not.
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, permissions: character ? ['camera'] : [] });
   opened.getStore().push(ctx);
   const page = await ctx.newPage();
   page.on('pageerror', e => problems.push(`${name}: pageerror ${e.message}`));
+  page.on('dialog', d => { problems.push(`${name}: popup "${d.message()}"`); d.dismiss(); });   // Playwright would close it silently
   if (!cdn) await page.route('**/cdn.jsdelivr.net/**', r => r.abort());
-  await page.addInitScript(({ character, fps, tracking, camera, cdn }) => {
+  await page.addInitScript(({ character, fps, tracking, camera, cdn, realTracker, graphics }) => {
     if (character) localStorage.setItem('selectedCharacter', character);
     const c = document.createElement('canvas'); c.width = 1280; c.height = 720;
     const x = c.getContext('2d'); let f = 0;
@@ -34,9 +35,20 @@ async function open(name, { character = 'sasuke', fps = 30, tracking = true, cam
       setOptions() {} onResults(cb) { this.cb = cb; }
       async send() { await new Promise(r => setTimeout(r, 1000 / fps)); if (tracking) this.cb({ segmentationMask: null }); }
     }
-    if (cdn) for (const k of ['Holistic', 'SelfieSegmentation']) Object.defineProperty(window, k, { get: () => Stub, set() {} });
-  }, { character, fps, tracking, camera, cdn });
-  await page.goto(`${ROOT}/app/?debug=1`);
+    // What a browser does after its graphics process crashed: no WebGL ('off'), and every context that was open is dead.
+    window.__graphics = graphics;
+    const contexts = new Set(), getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+      if (!/webgl/.test(type)) return getContext.call(this, type, ...rest);
+      if (window.__graphics !== 'ok') return null;
+      const gl = getContext.call(this, type, ...rest);
+      if (gl) contexts.add(gl);
+      return gl;
+    };
+    window.__crash = () => { for (const gl of contexts) gl.getExtension('WEBGL_lose_context')?.loseContext(); contexts.clear(); };
+    if (cdn && !realTracker) for (const k of ['Holistic', 'SelfieSegmentation']) Object.defineProperty(window, k, { get: () => Stub, set() {} });
+  }, { character, fps, tracking, camera, cdn, realTracker, graphics });
+  await page.goto(ROOT + path);
   if (wait) await playing(page);
   return page;
 }
@@ -163,6 +175,43 @@ const runs = {
     await p.click('.so-second'); await playing(p);
     await p.keyboard.press('2'); await mode(p, 'SEQUENCE');
   },
+  async 'no graphics: a clear message before the camera is asked for, never a popup'() {
+    const p = await open('no graphics', { character: null, wait: false, realTracker: true, graphics: 'off' });
+    await p.evaluate(() => { navigator.mediaDevices.getUserMedia = async () => { window.__asked = true; throw new Error('asked'); }; });
+    await p.click('[data-start=naruto]'); await title(p, 'Graphics are off in this browser');
+    same('camera asked for', await p.evaluate(() => !!window.__asked), false);
+    await p.click('.so-second'); await playing(p);
+    await p.keyboard.press('k'); await mode(p, 'JUTSU_SHADOW_CLONE');
+  },
+  async 'a graphics crash while playing: tracking comes back by itself'() {
+    const p = await open('crash', { realTracker: true, wait: false });
+    await p.waitForFunction(() => window.__naruto?.tracking(), null, { timeout: 60000 });
+    const first = await p.evaluate(() => window.__naruto.trackerStarts());
+    await p.evaluate(() => { window.__graphics = 'off'; window.__crash(); });
+    await title(p, 'Restarting hand tracking');
+    await p.waitForTimeout(1000); await p.evaluate(() => { window.__graphics = 'ok'; });   // the browser needs a moment
+    await p.waitForFunction(n => window.__naruto.trackerStarts() > n && document.getElementById('status-overlay').hidden, first, { timeout: 60000 });   // only an answer from the new tracker hides the message
+  },
+  async 'a camera lost during a graphics crash is still noticed'() {
+    const p = await open('crash and camera', { realTracker: true, wait: false });
+    await p.waitForFunction(() => window.__naruto?.tracking(), null, { timeout: 60000 });
+    await p.evaluate(() => { window.__crash(); window.__camera = 'NotFoundError'; window.__stream.getTracks().forEach(t => t.stop()); });
+    await title(p, 'The camera is gone', 40000);
+    await p.evaluate(() => { window.__camera = 'ok'; });
+    await p.waitForFunction(() => document.getElementById('status-overlay').hidden, null, { timeout: 30000 });
+  },
+  async 'a graphics crash for good is explained, and the keyboard still plays'() {
+    const p = await open('dead graphics', { realTracker: true, wait: false });
+    await p.waitForFunction(() => window.__naruto?.tracking(), null, { timeout: 60000 });
+    await p.evaluate(() => { window.__graphics = 'off'; window.__crash(); });
+    await title(p, 'Graphics are off in this browser', 20000);
+    await p.click('.so-second'); await playing(p);
+    await p.keyboard.press('2'); await mode(p, 'SEQUENCE');
+  },
+  async 'the trainer says when graphics are off'() {
+    const p = await open('trainer', { wait: false, realTracker: true, graphics: 'off', path: '/trainer/' });
+    await p.waitForFunction(() => /Graphics are off/.test(document.getElementById('train-status').textContent), null, { timeout: 20000 });
+  },
   async 'an unplugged camera is noticed and comes back'() {
     const p = await open('unplugged');
     await p.evaluate(() => { window.__camera = 'NotFoundError'; window.__stream.getTracks().forEach(t => t.stop()); });
@@ -250,15 +299,20 @@ const runs = {
   },
 };
 // A few at a time: every page draws effects, and an overloaded computer makes timings meaningless.
-const todo = Object.entries(runs);
-await Promise.all(Array.from({ length: 3 }, async () => {
-  while (todo.length) {
-    const [name, run] = todo.shift(), mine = [];
-    try { await opened.run(mine, run); console.log(`ok    ${name}`); }
-    catch (e) { problems.push(`${name}: ${e.message.split('\n')[0]}`); console.log(`FAIL  ${name}`); }
-    await Promise.all(mine.map(c => c.close()));   // a finished page would keep drawing and slow the others
-  }
-}));
+// The graphics runs use the real, heavy tracker, so they come last and one at a time.
+const only = process.argv[2];   // part of a name, to run just those
+const all = Object.entries(runs).filter(([name]) => !only || name.includes(only));
+const heavy = ([name]) => /graphics/.test(name);
+for (const [todo, atOnce] of [[all.filter(r => !heavy(r)), 3], [all.filter(heavy), 1]]) {
+  await Promise.all(Array.from({ length: atOnce }, async () => {
+    while (todo.length) {
+      const [name, run] = todo.shift(), mine = [];
+      try { await opened.run(mine, run); console.log(`ok    ${name}`); }
+      catch (e) { problems.push(`${name}: ${e.message.split('\n')[0]}`); console.log(`FAIL  ${name}`); }
+      await Promise.all(mine.map(c => c.close()));   // a finished page would keep drawing and slow the others
+    }
+  }));
+}
 await browser.close();
 if (problems.length) { console.log(problems.map(p => `  ${p}`).join('\n')); process.exit(1); }
 console.log('All good.');

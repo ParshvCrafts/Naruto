@@ -22,6 +22,7 @@ import HoldTimer from './modules/hold-timer.js';
 import CameraLoop from './modules/camera-loop.js';
 import StatusOverlay from './modules/status-overlay.js';
 import { FrameWatchdog, FpsFallback, describeCameraError } from './modules/camera-health.js';
+import { watchGraphics, noTrackerPopups, GRAPHICS_OFF } from './modules/graphics.js';
 
 const video       = document.getElementById('video');
 const canvas      = document.getElementById('canvas');
@@ -221,7 +222,7 @@ async function init() {
   function onResults(results) {
     const _now = performance.now();
     watchdog.frame(_now);
-    if (['loading', 'camera-lost', 'tracking'].includes(overlay.current)) overlay.hide();
+    if (['loading', 'camera-lost', 'tracking', 'graphics'].includes(overlay.current)) overlay.hide();
     if (!tracking) firstFrame();
     const _dt = _now - _lastFrameTs;
     // A long gap (tab hidden, camera stall) is not a frame-rate sample: skip it.
@@ -522,10 +523,15 @@ async function init() {
 
   // ── Hand tracking: libraries, seal model and MediaPipe, loaded while the start screen is up ──
   let holistic = null;
+  let trackerStarts = 0;
   let visionReadyAt = 0;
   let modelMissing = false;
   let visionError = null;      // why tracking can't run, or null
+  const graphicsError = kind => Object.assign(new Error(`graphics ${kind}`), { graphics: kind });
+  const graphicsOff = () => { const probe = watchGraphics(() => {}); probe?.close(); return !probe; };
+  noTrackerPopups();
   async function loadVision() {
+    if (graphicsOff()) throw graphicsError('off');   // known before anyone is asked for a camera
     await scriptsDone;
     const missing = ['tf', 'Holistic', 'SelfieSegmentation'].filter(g => typeof window[g] === 'undefined');
     if (missing.length) throw Object.assign(new Error(`CDN libraries missing: ${missing.join(', ')}`), { offline: true });
@@ -533,28 +539,83 @@ async function init() {
     const model = detector.load('../models/gesture-model.json')
       .then(() => { document.documentElement.dataset.model = 'ready'; })
       .catch(e => { modelMissing = true; log.warn('app', `model not loaded: ${e?.message ?? e}`); });
+    await startTracker();
+    await model;
+  }
+
+  /** Build the trackers, again if the graphics die on the way. After a crash "off" may only mean "not back yet". */
+  async function startTracker({ afterCrash = false } = {}) {
+    for (let tries = 1; ; tries++) {
+      try { await buildTracker(); return; } catch (e) {
+        const again = e.graphics === 'lost' || (afterCrash && e.graphics === 'off');
+        if (!again || tries >= CAMERA.GRAPHICS_RETRIES) throw e;
+        afterCrash = true;
+        log.warn('app', `${e.message}, starting hand tracking again (${tries})`);
+        await new Promise(r => setTimeout(r, CAMERA.GRAPHICS_RETRY_MS));
+      }
+    }
+  }
+
+  async function buildTracker() {
+    let died;
+    const crash = new Promise((_, no) => { died = no; });
+    crash.catch(() => {});
+    const graphics = watchGraphics(() => { died(graphicsError('lost')); if (holistic && holistic === h) restartTracker(); });
+    if (!graphics) throw graphicsError('off');
+    segPending = false; latestMask = null;
     segmentation = new SelfieSegmentation({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/${f}` });
     segmentation.setOptions({ modelSelection: 1 });
     segmentation.onResults(r => { latestMask = r.segmentationMask; segPending = false; segFailures = 0; });
     const h = new Holistic({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/holistic@0.5.1675471629/${f}` });
     h.setOptions({ modelComplexity: 1, smoothLandmarks: true, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
     // MediaPipe may swallow or rethrow errors from its callback, so catch our own here.
-    h.onResults(r => { if (!standIn) try { onResults(r); } catch (err) { frameFailed('frame', err); } });
+    h.onResults(r => { if (!standIn && h === holistic) try { onResults(r); } catch (err) { frameFailed('frame', err); } });
     let timer;
-    await Promise.race([h.initialize?.(), new Promise((_, no) => { timer = setTimeout(no, CAMERA.FIRST_FRAME_MS, new Error('hand tracking did not start in time')); })])
-      .finally(() => clearTimeout(timer));
-    await model;
+    try {
+      await Promise.race([h.initialize?.(), crash, new Promise((_, no) => { timer = setTimeout(no, CAMERA.FIRST_FRAME_MS, new Error('hand tracking did not start in time')); })])
+        .finally(() => clearTimeout(timer));
+    } catch (e) {
+      graphics.close();
+      closeTracker(h, segmentation);
+      throw !e.graphics && graphicsOff() ? graphicsError('off') : e;
+    }
     holistic = h;
+    trackerStarts++;
     visionReadyAt = performance.now();
   }
-  const visionLoaded = loadVision().catch(e => {
+
+  /** The dead trackers hold memory; closing them can fail because their graphics are gone. */
+  function closeTracker(...dead) {
+    for (const t of dead) try { Promise.resolve(t?.close?.()).catch(() => {}); } catch { /* already gone */ }
+  }
+
+  /** The graphics crashed while playing: the camera and the game stay, only the tracker is built again. */
+  async function restartTracker() {
+    log.warn('app', 'the graphics crashed, restarting hand tracking');
+    const dead = [holistic, segmentation];
+    holistic = segmentation = null;
+    closeTracker(...dead);
+    if (standIn) return;   // the drawn figure needs no tracker
+    if (tracking && !['camera', 'camera-lost'].includes(overlay.current)) overlay.show({ id: 'graphics', tone: 'warn', busy: true, title: 'Restarting hand tracking',
+      detail: 'The graphics driver stopped for a moment. It should be back in a few seconds.', ...KEYBOARD });
+    try { await startTracker({ afterCrash: true }); } catch (e) { visionFailed(e); return; }
+    // The first picture hides the message. If none comes, the camera went away meanwhile, and its watchdog takes over from here.
+    if (watchdog.sinceLastFrame(performance.now()) > 0) watchdog.frame(performance.now());
+  }
+
+  function visionFailed(e) {
     visionError = e;
     log.error('app', `tracking unavailable: ${e?.message ?? e}`);
     if (document.body.dataset.screen === 'play' && !standIn) showVisionError();
-  });
+  }
+  const visionLoaded = loadVision().catch(visionFailed);
 
   function showVisionError() {
     camera.stop();
+    if (visionError.graphics) {
+      overlay.show({ id: 'libs', tone: 'error', place: 'full', ...GRAPHICS_OFF, action: 'Try again', onAction: () => location.reload(), ...KEYBOARD });
+      return;
+    }
     if (!visionError.offline) { showTrackingError(); return; }
     overlay.show({ id: 'libs', tone: 'error', place: 'full', title: 'Hand tracking could not load',
       detail: 'It comes from cdn.jsdelivr.net. Check your connection, then try again.',
@@ -576,7 +637,7 @@ async function init() {
 
   // Test/debug hook — only under ?debug=1. Lets headless tests read live state.
   if (log.debugEnabled) {
-    window.__naruto = { state, engine, cs, fx, gc, hud, debug, clip, recorder, Mode, tracking: () => tracking,
+    window.__naruto = { state, engine, cs, fx, gc, hud, debug, clip, recorder, Mode, tracking: () => tracking, trackerStarts: () => trackerStarts,
       standIn: () => standIn,
       char: () => selectedCharacter, seq: () => engine.getSequenceState(),
       perf: () => ({ fps: _fps, dims, fallbackArmed: !!fpsFallback, fallbackPending }) };
@@ -748,7 +809,7 @@ async function init() {
 
   function showTrackingError() {
     overlay.show({ id: 'tracking', tone: 'error', place: 'full', title: 'Hand tracking stopped working',
-      detail: 'Reload the page. If it keeps happening, try Chrome or Edge with hardware acceleration on.',
+      detail: 'Reload the page. If it keeps happening, close the browser and open it again.',
       action: 'Reload', onAction: () => location.reload(), ...KEYBOARD });
   }
 
@@ -811,6 +872,7 @@ async function init() {
     const now = performance.now();
     // Errors that a camera restart can't fix keep their own message.
     if (starting || ['camera', 'tracking', 'fatal', 'libs'].includes(overlay.current)) return;
+    if (overlay.current === 'graphics' && !holistic) return;   // still being rebuilt
     // First frame never arrived (tracking can't start on this machine/browser).
     if (cameraStartedAt && (holistic || standIn) && watchdog.sinceLastFrame(now) === 0 && !document.hidden &&
         now - Math.max(cameraStartedAt, visionReadyAt) > CAMERA.FIRST_FRAME_MS) { showTrackingError(); return; }

@@ -927,14 +927,19 @@ const camera = new Camera(video, {
   onFrame: async () => { await holistic.send({ image: video }); },
   width: 640, height: 480,
 });
-camera.start()
+import('../app/modules/graphics.js').then(({ watchGraphics, noTrackerPopups, GRAPHICS_OFF }) => {
+  noTrackerPopups();
+  if (!watchGraphics(() => { camera.stop(); statusMsg.textContent = 'The graphics driver stopped. Export your samples, then reload the page.'; }))
+    throw new Error(`${GRAPHICS_OFF.title}. ${GRAPHICS_OFF.detail}`);
+  return camera.start();
+})
   .then(() => {
     canvasSt.textContent = 'Camera active — ready to collect';
     renderChips();
     rebuildDots();
   })
   .catch(e => {
-    canvasSt.textContent = `Camera error: ${e.message}`;
+    canvasSt.textContent = e.message;
     statusMsg.textContent = 'Could not start camera.';
   });
 

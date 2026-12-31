@@ -199,6 +199,8 @@ export const CAMERA = Object.freeze({
   RETRY_MS:        2500,  // reconnect attempt interval while lost
   STALL_MS:        10000, // camera track live but no processed frame this long → restart pipeline
   FIRST_FRAME_MS:  45000, // no first tracked frame this long after camera start → error overlay
+  GRAPHICS_RETRIES: 5,    // after a graphics crash, try this often to start hand tracking again…
+  GRAPHICS_RETRY_MS: 1500, // …this far apart (the browser needs a moment to restart its graphics)
   SEND_ERRORS_MAX: 30,    // consecutive tracking (Holistic) failures before showing an error overlay
   // ── 1080p → 720p auto-fallback (owner decision 2026-11-08) ──
   AUTO_FALLBACK:   true,
