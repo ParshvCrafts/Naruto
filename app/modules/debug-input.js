@@ -70,6 +70,9 @@ export default class DebugInput {
   isRightPalmSimUsed() { return !!this._rightPalmUsed; }
   isMouthOpenSim() { return this._mouthOpen; }
 
+  /** A jutsu is over: the next one must wait for a new palm or mouth. */
+  relax() { this._rightPalm = false; this._mouthOpen = false; }
+
   /** Clear all simulated inputs (e.g. on jutsu reset). */
   clear() {
     this._queue = []; this._sealUntil = 0; this._releaseUntil = 0;

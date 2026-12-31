@@ -11,26 +11,35 @@ const browser = await chromium.launch({
 });
 const problems = [];
 
-async function open(name, { character = 'sasuke', fps = 30, tracking = true } = {}) {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+async function open(name, { character = 'sasuke', fps = 30, tracking = true, camera = 'ok', cdn = true, wait = tracking } = {}) {
+  // A returning visitor has allowed the camera before; a new one (no character) has not.
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, permissions: character ? ['camera'] : [] });
   const page = await ctx.newPage();
   page.on('pageerror', e => problems.push(`${name}: pageerror ${e.message}`));
-  await page.addInitScript(({ character, fps, tracking }) => {
-    localStorage.setItem('selectedCharacter', character);
+  if (!cdn) await page.route('**/cdn.jsdelivr.net/**', r => r.abort());
+  await page.addInitScript(({ character, fps, tracking, camera, cdn }) => {
+    if (character) localStorage.setItem('selectedCharacter', character);
     const c = document.createElement('canvas'); c.width = 1280; c.height = 720;
     const x = c.getContext('2d'); let f = 0;
     setInterval(() => { x.fillStyle = `hsl(${f++ % 360},40%,20%)`; x.fillRect(0, 0, 1280, 720); x.fillStyle = '#fff'; x.fillRect(0, 200, 200, 200); }, 33);   // white mark on the camera's left
-    navigator.mediaDevices.getUserMedia = async () => c.captureStream(30);
+    window.__camera = camera;   // 'ok', or the name of the error to fail with
+    navigator.mediaDevices.getUserMedia = async () => {
+      if (window.__camera !== 'ok') throw new DOMException('test', window.__camera);
+      return window.__stream = c.captureStream(30);
+    };
     class Stub {
       setOptions() {} onResults(cb) { this.cb = cb; }
       async send() { await new Promise(r => setTimeout(r, 1000 / fps)); if (tracking) this.cb({ segmentationMask: null }); }
     }
-    for (const k of ['Holistic', 'SelfieSegmentation']) Object.defineProperty(window, k, { get: () => Stub, set() {} });
-  }, { character, fps, tracking });
+    if (cdn) for (const k of ['Holistic', 'SelfieSegmentation']) Object.defineProperty(window, k, { get: () => Stub, set() {} });
+  }, { character, fps, tracking, camera, cdn });
   await page.goto(`${ROOT}/app/?debug=1`);
-  if (tracking) await page.waitForFunction(() => window.__naruto?.state.mode === 'IDLE' && document.getElementById('status-overlay').hidden, null, { timeout: 20000 });
+  if (wait) await playing(page);
   return page;
 }
+const playing = page => page.waitForFunction(() => window.__naruto?.state.mode === 'IDLE' && document.getElementById('status-overlay').hidden, null, { timeout: 20000 });
+const title = (page, want, timeout = 15000) => page.waitForFunction(w => !document.getElementById('status-overlay').hidden && document.querySelector('.so-title').textContent === w, want, { timeout });
+const same = (what, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`); };
 const mode = (page, want, timeout = 8000) =>
   page.waitForFunction(m => window.__naruto.state.mode === m, want, { timeout, polling: 30 });
 
@@ -64,9 +73,100 @@ const runs = {
     const ball = await p.evaluate(() => window.__naruto.fx._rasengan.drawSize(1) * 0.72);
     if (!(ball > 0.2 && ball < 0.32)) throw new Error(`ball is ${ball.toFixed(2)} of the picture height`);
   },
-  async 'every seal picture loads'() {
+  async 'the Chidori stays about half its old size'() {
+    const p = await open('chidori size');
+    for (const k of ['2', '4', '9']) await p.keyboard.press(k);
+    await mode(p, 'CHIDORI_READY'); await p.keyboard.press('p'); await mode(p, 'JUTSU_CHIDORI');
+    await p.waitForTimeout(3000);
+    const size = await p.evaluate(() => window.__naruto.fx._chidori.drawSize(1));
+    if (!(size > 0.3 && size < 0.85)) throw new Error(`the Chidori is ${size.toFixed(2)} of the picture height`);
+  },
+  async 'every guide picture loads'() {
     const p = await open('pictures');
-    await p.waitForFunction(() => { const i = Object.values(window.__naruto.hud._signImgs); return i.length === 14 && i.every(x => x.complete && x.naturalWidth > 0); }, null, { timeout: 5000 });
+    await p.waitForFunction(() => { const i = window.__naruto.hud._pictures; return i.length >= 16 && i.every(x => x.complete && x.naturalWidth > 0); }, null, { timeout: 5000 });
+  },
+  async 'a first visitor picks a ninja and casts'() {
+    const p = await open('first visit', { character: null, wait: false });
+    same('screen', await p.evaluate(() => document.body.dataset.screen), 'start');
+    await p.click('[data-start=naruto]'); await playing(p);
+    same('first seal', await p.textContent('#g-label'), 'Clone');
+    await p.keyboard.press('k'); await mode(p, 'JUTSU_SHADOW_CLONE');
+    await p.click('#g-end'); await mode(p, 'IDLE');
+    same('next jutsu', await p.textContent('#g-name'), 'Rasengan');
+  },
+  async 'the whole game works by mouse, without a camera'() {
+    const p = await open('stand-in', { character: null, wait: false, camera: 'NotFoundError' });
+    await p.click('#btn-stand-in'); await playing(p);
+    await p.click('#btn-ninja'); await mode(p, 'CAROUSEL');
+    await p.click('[data-ninja=sasuke]'); await mode(p, 'IDLE');
+    for (const seal of ['Ox', 'Hare', 'Monkey']) {
+      await p.waitForFunction(s => document.getElementById('g-label').textContent === s, seal, { timeout: 5000 });
+      await p.click('#g-pic');
+    }
+    await mode(p, 'CHIDORI_READY'); await p.click('#g-ready'); await mode(p, 'JUTSU_CHIDORI');
+    await p.click('#g-end'); await mode(p, 'IDLE');
+    // The next one must wait for its own palm.
+    for (const k of ['2', '4', '9']) await p.keyboard.press(k);
+    await mode(p, 'CHIDORI_READY'); await p.waitForTimeout(1200); await mode(p, 'CHIDORI_READY', 200);
+  },
+  async 'a blocked camera offers the keyboard'() {
+    const p = await open('blocked', { wait: false, camera: 'NotAllowedError' });
+    await title(p, 'The camera is blocked');
+    await p.click('.so-second'); await playing(p);
+    await p.keyboard.press('2'); await mode(p, 'SEQUENCE');
+  },
+  async 'a blocked camera can be tried again'() {
+    const p = await open('retry', { wait: false, camera: 'NotAllowedError' });
+    await title(p, 'The camera is blocked');
+    await p.evaluate(() => { window.__camera = 'ok'; });
+    await p.click('.so-action'); await playing(p);
+  },
+  async 'offline still offers the keyboard'() {
+    const p = await open('offline', { wait: false, cdn: false });
+    await title(p, 'Hand tracking could not load');
+    await p.click('.so-second'); await playing(p);
+    await p.keyboard.press('2'); await mode(p, 'SEQUENCE');
+  },
+  async 'an unplugged camera is noticed and comes back'() {
+    const p = await open('unplugged');
+    await p.evaluate(() => { window.__camera = 'NotFoundError'; window.__stream.getTracks().forEach(t => t.stop()); });
+    await title(p, 'The camera is gone', 10000);
+    await p.evaluate(() => { window.__camera = 'ok'; });
+    await playing(p);
+  },
+  async 'a recording shows the guide'() {
+    const p = await open('recording');
+    await p.evaluate(() => { const make = URL.createObjectURL; URL.createObjectURL = b => (window.__clip = make.call(URL, b)); });
+    await p.click('#btn-record'); await p.waitForTimeout(1800);
+    if (!/^Stop 0:0[1-9]/.test(await p.textContent('#rec-text'))) throw new Error('the button does not count');
+    const file = p.waitForEvent('download'); await p.click('#btn-record');
+    if (!/^naruto-jutsu-.*\.(webm|mp4)$/.test((await file).suggestedFilename())) throw new Error('odd file name');
+    // The picture frame in Sasuke's colour, read from the saved video.
+    const colour = await p.evaluate(async () => {
+      const v = document.createElement('video'); v.muted = true; v.src = window.__clip; await v.play();
+      await new Promise(r => setTimeout(r, 900));
+      const c = document.createElement('canvas'); c.width = 1440; c.height = 810;
+      const x = c.getContext('2d'); x.drawImage(v, 0, 0, 1440, 810);
+      return [...x.getImageData(100, 118, 1, 1).data].slice(0, 3);
+    });
+    if (colour.some((v, i) => Math.abs(v - [185, 156, 255][i]) > 30)) throw new Error(`no guide in the clip, found rgb ${colour}`);
+  },
+  async 'demo mode, sound, help and arrows'() {
+    const p = await open('controls');
+    await p.keyboard.press('d');
+    await p.waitForFunction(() => getComputedStyle(document.getElementById('controls')).visibility === 'hidden', null, { timeout: 2000 });
+    await p.keyboard.press('d');
+    await p.keyboard.press('s');
+    same('speaker', await p.evaluate(() => window.__naruto.fx._speaker.gain.value), 0);
+    await p.keyboard.press('ArrowRight');
+    same('next jutsu', await p.textContent('#g-name'), 'Fireball');
+    await p.keyboard.press('h');
+    same('help', await p.evaluate(() => [document.getElementById('help').open, document.querySelectorAll('.h-jutsu').length]), [true, 4]);
+    await p.keyboard.press('2');   // keys do nothing behind the help
+    await p.waitForTimeout(1500);
+    same('mode', await p.evaluate(() => window.__naruto.state.mode), 'IDLE');
+    await p.keyboard.press('Escape');
+    same('help closed', await p.evaluate(() => document.getElementById('help').open), false);
   },
   async 'chidori cast and release'() {
     const p = await open('chidori');
@@ -110,12 +210,17 @@ const runs = {
     const p = await open('broken');
     await p.evaluate(() => { window.__naruto.fx.render = () => { throw new Error('test: canvas lost'); }; });
     await p.waitForFunction(() => !document.getElementById('status-overlay').hidden &&
-      /stopped working/.test(document.getElementById('status-overlay').innerText), null, { timeout: 15000 });
+      /stopped working/.test(document.querySelector('.so-title').textContent), null, { timeout: 15000 });
   },
 };
-await Promise.all(Object.entries(runs).map(async ([name, run]) => {
-  try { await run(); console.log(`ok    ${name}`); }
-  catch (e) { problems.push(`${name}: ${e.message.split('\n')[0]}`); console.log(`FAIL  ${name}`); }
+// A few at a time: every page draws effects, and an overloaded computer makes timings meaningless.
+const todo = Object.entries(runs);
+await Promise.all(Array.from({ length: 6 }, async () => {
+  while (todo.length) {
+    const [name, run] = todo.shift();
+    try { await run(); console.log(`ok    ${name}`); }
+    catch (e) { problems.push(`${name}: ${e.message.split('\n')[0]}`); console.log(`FAIL  ${name}`); }
+  }
 }));
 await browser.close();
 if (problems.length) { console.log(problems.map(p => `  ${p}`).join('\n')); process.exit(1); }

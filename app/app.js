@@ -1,16 +1,19 @@
-// app.js — Main loop (ES6 module)
-// CDN globals: Holistic, SelfieSegmentation, Camera, tf
+// app.js — wires the page, the camera, hand tracking and the jutsu together, and runs every frame.
+// CDN globals: Holistic, SelfieSegmentation, tf
 
 import Detector      from './modules/detector.js';
 import JutsuEngine   from './modules/jutsu-engine.js';
 import Effects       from './modules/effects.js';
-import HUD           from './modules/hud.js';
+import Hud           from './modules/hud.js';
+import ClipHud       from './modules/clip-hud.js';
+import StandIn       from './modules/stand-in.js';
+import { SEALS, JUTSU, Coach, SteadySeal, guideView } from './modules/guide.js';
 import Recorder          from './modules/recorder.js';
 import SignRefinement    from './modules/sign-refinement.js';
 import GestureClassifier, { mouthAspectRatio } from './modules/gesture-classifier.js';
 import CharacterSelect   from './modules/character-select.js';
 import { isReleaseSign, SpeechListener } from './modules/release-detector.js';
-import { CHAKRA, RELEASE, SEQUENCES, RASENGAN, CHIDORI, MOUTH, PERF, CAMERA, SHARINGAN, HINTS, DEMO, cameraDims } from './modules/config.js';
+import { CHAKRA, RELEASE, SEQUENCES, RASENGAN, CHIDORI, MOUTH, PERF, CAMERA, SHARINGAN, ENGINE, DEMO, cameraDims } from './modules/config.js';
 import { log } from './modules/log.js';
 import AppState, { Mode } from './modules/app-state.js';
 import DebugInput, { SEAL_KEYMAP } from './modules/debug-input.js';
@@ -22,9 +25,7 @@ import { FrameWatchdog, FpsFallback, describeCameraError } from './modules/camer
 
 const video       = document.getElementById('video');
 const canvas      = document.getElementById('canvas');
-const hudCanvas   = document.getElementById('hud-canvas');
 const canvasWrap  = document.querySelector('.canvas-wrap');
-const modelStatus = document.getElementById('model-status');
 const overlay     = new StatusOverlay(document.getElementById('status-overlay'));
 
 // Match the letterbox wrapper's aspect ratio to the REAL camera aspect (S12/§E),
@@ -36,24 +37,13 @@ function updateAspect(vw, vh) {
   if (Math.abs(ar - _lastAspect) < 1e-4) return;
   _lastAspect = ar;
   canvasWrap?.style.setProperty('--ar', String(ar));
+  document.documentElement.style.setProperty('--cam', String(ar));   // tall windows put the guide under the picture
 }
 video.addEventListener('loadedmetadata', () => updateAspect(video.videoWidth, video.videoHeight));
-
-// Bottom-anchored HUD elements (seal panel, hint, fps) must sit above the DOM controls
-// bar, which overlays the canvas except in demo mode. Converted CSS px → canvas px.
-const controlsEl = document.querySelector('.controls');
-function updateHudInset() {
-  const cssH = canvas.getBoundingClientRect().height;
-  if (!cssH || !canvas.height || !controlsEl) return;
-  const barCss = document.body.classList.contains('demo-mode') ? 0 : controlsEl.getBoundingClientRect().height;
-  hud.setBottomInset(barCss * canvas.height / cssH);
-}
-if (window.ResizeObserver) new ResizeObserver(() => updateHudInset()).observe(canvasWrap);
 
 const detector = new Detector();
 const engine   = new JutsuEngine();
 const fx       = new Effects();
-const hud      = new HUD();
 const recorder       = new Recorder();
 const refinement     = new SignRefinement();
 const gc             = new GestureClassifier();
@@ -61,7 +51,11 @@ const cs             = new CharacterSelect();
 const speechListener = new SpeechListener();
 const state          = new AppState();   // central mode gate (B6/B14)
 const debug          = new DebugInput(); // keyboard-simulated detector inputs (§G)
+const coach          = new Coach();
+const steady         = new SteadySeal();
+const clip           = new ClipHud();
 let selectedCharacter = null;
+let standIn = null;          // the drawn figure, when playing without a camera
 
 // localStorage throws in some locked-down/private browsers; preferences are optional.
 const store = {
@@ -76,83 +70,75 @@ const SPEECH_ENABLED = (() => {
   catch { return false; }
 })();
 
+/** Resolves once the CDN scripts in index.html have run or failed. */
+const scriptsDone = new Promise(done => {
+  if (document.readyState === 'complete') done();
+  else document.addEventListener('DOMContentLoaded', done, { once: true });
+});
+
 async function init() {
   window.__narutoBooted = true;   // read by the boot guard in index.html
-  overlay.show({ id: 'loading', title: 'Loading ninja tools…', busy: true,
-    detail: 'Downloading hand-tracking models (the first load can take ~10 s).' });
 
-  // The vision libraries come from a CDN (index.html). Offline or blocked → say so.
-  const missing = ['tf', 'Holistic', 'SelfieSegmentation'].filter(g => typeof window[g] === 'undefined');
-  if (missing.length) {
-    log.error('app', `CDN libraries missing: ${missing.join(', ')}`);
-    overlay.show({ id: 'libs', tone: 'error', title: 'Could not load the vision libraries',
-      detail: 'They download from cdn.jsdelivr.net. Check your internet connection, then Retry.',
-      action: 'Retry', onAction: () => location.reload() });
-    return;
+  /** Play one key: from the keyboard, or from a click on the guide. */
+  function pressKey(key) {
+    if (Object.prototype.hasOwnProperty.call(SEAL_KEYMAP, key)) { debug.injectSign(SEAL_KEYMAP[key]); byKeys = true; }
+    if (key === 'k') { debug.injectSign(ENGINE.SHADOW_CLONE_CLASS); byKeys = true; }
+    if (key === 'g') { debug.pulseReleaseSign(); byKeys = true; }
+    if (key === 'p') debug.toggleRightPalm();
+    if (key === 'm') debug.toggleMouthOpen();
+    if (key === 'r') releaseActiveJutsu();
+  }
+  const hud = new Hud({
+    onKey: pressKey,
+    onEnd: () => pressKey('r'),
+    onPick: id => { coach.pick(id); showGuide(); },
+  });
+
+  let byKeys = false;        // the last seal came from the keyboard, so name the keys
+  let tracking = false;      // the first frame has been through hand tracking
+  let lastHandAt = -Infinity;
+  let letterbox = false;
+
+  /** Show the next thing to do, on the page and in a running recording. */
+  function showGuide(classId = ENGINE.NONE_CLASS, confidence = 0, now = performance.now()) {
+    const hold = engine.getHoldProgress();
+    const seq = engine.getSequenceState();
+    const view = guideView({
+      mode: state.mode, who: selectedCharacter, hold, letterbox,
+      coach: coach.update({ who: selectedCharacter, mode: state.mode, seqName: seq.jutsuName, hold, now }),
+      done: seq.completed.length,
+      seen: steady.step(confidence >= ENGINE.CONF_MIN ? classId : ENGINE.NONE_CLASS),
+      hands: now - lastHandAt < 1500,
+      keys: !!standIn || byKeys,
+      waiting: !tracking,
+    });
+    const menu = cs.view(now);
+    hud.update(view, now);
+    hud.menu(menu);
+    if (recorder.isRecording) clip.set(view, menu, now);
+    
   }
 
-  // Load trained model. Without it seal jutsu can't fire, but gestures still work.
-  let modelMissing = false;
-  try {
-    await detector.load('../models/gesture-model.json');
-    modelStatus.textContent = 'Model loaded ✓';
-  } catch (e) {
-    modelMissing = true;
-    modelStatus.textContent = 'No seal model — run the trainer';
-    log.warn('app', `model not loaded: ${e?.message ?? e}`);
+  /** Gate the engine to the character and apply its colour (D-03). */
+  function applyCharacter(char) {
+    selectedCharacter = char;
+    engine.setCharacter(char);
+    fx.setChakraColor(CHAKRA[char] ?? CHAKRA.naruto);
+    hud.setNinja(char);
+    standIn?.setNinja(char);
   }
-
-  // Prepare the sounds. A failure here leaves the app silent;
-  // it must never stop the app from booting.
-  try {
-    await fx.preload();
-  } catch (e) {
-    log.error('app', `asset preload failed: ${e?.message ?? e}`);
-  }
-  cs.loadCards('../assets/characters');
-  state.boot();   // BOOT → IDLE once assets are ready
+  applyCharacter(cs.getSelectedCharacter());   // the character saved on an earlier visit, or none
 
   // Browsers keep audio suspended until a user gesture; resume on the first key/click.
   const resumeAudio = () => fx.resumeAudio();
   document.addEventListener('keydown', resumeAudio);
   document.addEventListener('pointerdown', resumeAudio);
 
-  // Chakra colour picker: free choice only while no character is selected. A character's
-  // theme (D-03) wins, so the picker is disabled then instead of silently ignoring input.
-  const chakraSelect = document.getElementById('chakra-select');
-  const savedColor = store.get('chakraColor');
-  if (savedColor && [...chakraSelect.options].some(o => o.value === savedColor)) {
-    chakraSelect.value = savedColor;
-  }
-  chakraSelect.addEventListener('change', () => {
-    chakraSelect.blur();   // keep keyboard shortcuts working after a mouse pick
-    if (selectedCharacter) return;
-    fx.setChakraColor(chakraSelect.value);
-    hud.setChakraColor(chakraSelect.value);
-    store.set('chakraColor', chakraSelect.value);
-  });
-
-  /** Gate the engine to the character and apply its theme (or the picker colour if none). */
-  function applyCharacter(char) {
-    selectedCharacter = char;
-    engine.setCharacter(char);
-    const color = char === 'sasuke' ? CHAKRA.sasuke : char === 'naruto' ? CHAKRA.naruto : chakraSelect.value;
-    fx.setChakraColor(color);
-    hud.setChakraColor(color);
-    hud.setCharacter(char);
-    chakraSelect.disabled = !!char;
-    // The character's theme owns the colour; showing a stale picker value would mislead.
-    const label = chakraSelect.closest('label');
-    if (label) label.style.display = char ? 'none' : '';
-  }
-  applyCharacter(cs.getSelectedCharacter());   // persisted character (or none) on page load
-
   // Register jutsu activation handlers
   engine.onActivation('shadowClone', () => {
     fx.resumeAudio();  // best-effort; only succeeds if user has interacted first
     fx.triggerClones();
     fx.burstParticles(canvas.width / 2, canvas.height * 0.6);
-    hud.showActivation('Shadow Clone Jutsu');
     state.activateShadowClone();
     // B1: voice release is a future feature (gated behind ?speech=1) — do not auto-start here.
     if (SPEECH_ENABLED) speechListener.start();
@@ -167,20 +153,11 @@ async function init() {
   engine.registerSequence('chidori', SEQUENCES.chidori, { mode: 'ready' });
 
   // Selfie segmentation — runs independently from Holistic for cleaner API
-  const segmentation = new SelfieSegmentation({
-    locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/${f}`
-  });
-  segmentation.setOptions({ modelSelection: 1 });
+  let segmentation = null;
   let latestMask = null;
   let segPending = false;
   let segRetryAt = 0;      // after a failure, wait before trying again (doubles each time)
   let segFailures = 0;
-  segmentation.onResults(r => {
-    latestMask = r.segmentationMask;
-    segPending = false;
-    segFailures = 0;
-  });
-
   // How long each gesture has been held (time-based: same feel at any frame rate)
   const releaseHold   = new HoldTimer(RELEASE.HOLD_MS);        // release sign → dismiss clones
   const armHold       = new HoldTimer(RASENGAN.ARM_HOLD_MS);   // left release sign → arm Rasengan
@@ -234,24 +211,16 @@ async function init() {
   let fpsFallback = null;       // set per camera start (only when running above 720p)
   let fallbackPending = false;  // fps too low → switch at the next IDLE frame
   let sendErrors = 0;           // consecutive Holistic failures
-  let modelWarned = false;
   let _fpsAvg = 0;   // EMA-smoothed fps (the instantaneous 1000/dt jumps every frame)
-  let _fps = 0;      // rounded value shown in the HUD
+  let _fps = 0;      // rounded value for the debug strip and the 720p fallback
+  let jutsuWasOn = false;
 
   // Per-frame pipeline
   function onResults(results) {
     const _now = performance.now();
     watchdog.frame(_now);
-    if (overlay.current === 'loading' || overlay.current === 'camera-lost' || overlay.current === 'tracking') {
-      overlay.hide();
-      if (modelMissing && !modelWarned) {
-        modelWarned = true;
-        overlay.show({ id: 'model', tone: 'warn', title: 'Hand-sign model not found',
-          detail: 'Seal jutsu need models/gesture-model.json (train one at /trainer/). ' +
-                  'The carousel, Rasengan and keyboard controls still work.',
-          action: 'Continue', onAction: () => overlay.hide('model') });
-      }
-    }
+    if (['loading', 'camera-lost', 'tracking'].includes(overlay.current)) overlay.hide();
+    if (!tracking) firstFrame();
     const _dt = _now - _lastFrameTs;
     // A long gap (tab hidden, camera stall) is not a frame-rate sample: skip it.
     if (_lastFrameTs > 0 && _dt > 0 && _dt < 1000) {
@@ -271,20 +240,17 @@ async function init() {
     if (canvas.width !== vw || canvas.height !== vh) {
       canvas.width = vw; canvas.height = vh;
       updateAspect(vw, vh);   // keep letterbox aspect locked to actual backing store
-      updateHudInset();
     }
-    if (hudCanvas.width !== vw || hudCanvas.height !== vh) {
-      hudCanvas.width = vw; hudCanvas.height = vh;
-    }
-
     // Fire-and-forget selfie segmentation (1-frame lag acceptable).
     // S18 perf: only run it when the person cutout is actually needed (Shadow Clone
     // composites effects behind the person). Otherwise Layer 1 (raw webcam) already
     // shows the person and orbs draw in front — so skip the expensive per-frame pass.
     // B11: guard against send() rejection so a segmentation failure doesn't wedge
     // segPending=true forever (which would freeze the person cutout silently).
-    if (fx.needsSegmentation()) {
-      if (!segPending && _now >= segRetryAt) {
+    if (standIn) {
+      latestMask = fx.needsSegmentation() ? standIn.mask : null;
+    } else if (fx.needsSegmentation()) {
+      if (segmentation && !segPending && _now >= segRetryAt) {
         segPending = true;
         Promise.resolve(segmentation.send({ image: video })).catch(err => {
           segPending = false;
@@ -299,6 +265,8 @@ async function init() {
     // ── Gesture classification (runs every frame, independent of MLP) ──────────────
     const gesture = gc.detect(results.rightHandLandmarks, results.leftHandLandmarks);
 
+    if (results.rightHandLandmarks || results.leftHandLandmarks) lastHandAt = _now;
+
     // Release sign — real detector OR keyboard sim ('g'). Computed once/frame so the
     // debug pulse decrements exactly once (used by both the seal bypass and release check).
     const releaseSignActive =
@@ -306,7 +274,8 @@ async function init() {
 
     // ── Carousel gating (B6): only feed the carousel when it may open, or while
     //    it is already open. Blocks opening mid-sequence / mid-jutsu. ─────────────
-    if (state.canOpenCarousel() || cs.isActive()) cs.update(gesture);
+    //    The menu shows a mirrored picture, so its left is the camera's right.
+    if (state.canOpenCarousel() || cs.isActive()) cs.update({ ...gesture, leftHandX: 1 - gesture.leftHandX });
 
     // Sync carousel open/close edges → state + freeze/unfreeze the engine's
     // sequence-timeout clock so partial sequences survive the carousel (B6/§A).
@@ -347,6 +316,7 @@ async function init() {
         const p = detector.predict(results.rightHandLandmarks, results.leftHandLandmarks, aspect);
         ({ classId, confidence } = refinement.refine(p.classId, p.confidence,
           results.rightHandLandmarks, results.leftHandLandmarks, p.probabilities, aspect));
+        if (classId !== ENGINE.NONE_CLASS && confidence >= ENGINE.CONF_MIN) byKeys = false;   // real hands are playing
       }
       engine.update(classId, confidence);
 
@@ -408,7 +378,6 @@ async function init() {
           if (fx.rasenganActivate()) {
             state.activateRasengan();
             rasenganRelease.reset(); rightHandSeenThisJutsu = false;
-            hud.showActivation('Rasengan');
             log.info('app', 'RASENGAN active');
           } else {
             state.disarm(); log.warn('app', 'rasengan effect unavailable');
@@ -428,7 +397,8 @@ async function init() {
       if (rl && rl.length >= 21) {
         fx.setRasenganAnchor((rl[0].x + rl[9].x) / 2, (rl[0].y + rl[9].y) / 2);  // mid(0,9)
       } else if (debug.isRightPalmSim()) {
-        fx.setRasenganAnchor(0.5, 0.5);   // keyboard-only demo: orb at frame center
+        const at = standIn?.palm ?? { x: 0.5, y: 0.5 };   // by keyboard: the figure's palm, or the centre
+        fx.setRasenganAnchor(at.x, at.y);
       }
       if (rasenganRelease.step(rightPresent, rightPalmOpen, _now)) {
         releaseActiveJutsu();   // → RELEASING + fx.rasenganRelease() shrink-fade
@@ -446,7 +416,6 @@ async function init() {
           if (fx.chidoriActivate()) {
             state.activateChidori();
             chidoriRelease.reset(); rightHandSeenThisJutsu = false;
-            hud.showActivation('Chidori');
             log.info('app', 'CHIDORI active');
           } else {
             state.expireReady(); log.warn('app', 'chidori effect unavailable');
@@ -464,7 +433,8 @@ async function init() {
       if (rl && rl.length >= 21) {
         fx.setChidoriAnchor((rl[0].x + rl[9].x) / 2, (rl[0].y + rl[9].y) / 2);
       } else if (debug.isRightPalmSim()) {
-        fx.setChidoriAnchor(0.5, 0.5);
+        const at = standIn?.palm ?? { x: 0.5, y: 0.5 };
+        fx.setChidoriAnchor(at.x, at.y);
       }
       if (chidoriRelease.step(rightPresent, rightPalmOpen, _now)) releaseActiveJutsu();
     } else {
@@ -486,7 +456,6 @@ async function init() {
           if (fx.fireballActivate()) {
             state.activateFireball();
             fireballClose.reset(); fireballStartedAt = _now;
-            hud.showActivation('Fireball');
             log.info('app', 'FIREBALL active');
           } else {
             state.expireReady(); log.warn('app', 'fireball effect unavailable');
@@ -504,7 +473,8 @@ async function init() {
       if (face && face.length > 14) {
         fx.setFireballAnchor((face[13].x + face[14].x) / 2, (face[13].y + face[14].y) / 2);  // mouth center
       } else if (debug.isMouthOpenSim()) {
-        fx.setFireballAnchor(0.5, 0.4);   // keyboard-only demo: flame at upper-center
+        const at = standIn?.mouth ?? { x: 0.5, y: 0.4 };
+        fx.setFireballAnchor(at.x, at.y);
       }
       const capped = _now - fireballStartedAt > MOUTH.MAX_MS;
       if (fireballClose.step(mouthClosed, _now) || capped) releaseActiveJutsu();  // → RELEASING + fade
@@ -531,68 +501,108 @@ async function init() {
     }
 
     // ── Rendering ─────────────────────────────────────────────────────────────────
-    // B8: prompt the user to pick a character when none is confirmed (and carousel closed).
-    hud.setCharacterHint(!cs.hasConfirmed() && !cs.isActive());
-    hud.setIdleHints(state.is(Mode.IDLE) && selectedCharacter ? HINTS[selectedCharacter] ?? null : null);
-    hud.setDebugMode(log.debugEnabled, state.mode);
-    hud.setRasenganState(state.is(Mode.RASENGAN_ARMED), fx.isRasenganActive());
-    hud.setChidoriState(state.is(Mode.CHIDORI_READY), fx.isChidoriActive());
-    hud.setFireballState(state.is(Mode.FIREBALL_READY), fx.isFireballActive());
+    if (!state.isJutsuActive() && jutsuWasOn) debug.relax();   // the next jutsu waits for a new palm or mouth
+    jutsuWasOn = state.isJutsuActive();
     // Sharingan eyes — Sasuke only, follows face landmarks (S18).
     fx.setFace(results.faceLandmarks);
     fx.setSharingan(selectedCharacter === 'sasuke');
     fx.render(video, latestMask, { canvas, jutsuActive: engine.isActive() });
-    hud.update(hudCanvas, classId, confidence, engine.getSequenceState(), _fps, engine.getHoldProgress());
-    cs.render(hudCanvas.getContext('2d'), canvas.width, canvas.height);
+    showGuide(classId, confidence, _now);
+    if (log.debugEnabled) showDebug();
     sendErrors = 0;   // only a frame that got all the way through counts as healthy
   }
 
-  // Start MediaPipe Holistic
-  // MediaPipe may swallow or rethrow errors from its callback, so catch our own here.
-  const holistic = new Holistic({
-    locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/holistic@0.5.1675471629/${f}`
+  const debugStrip = document.getElementById('debug-strip');
+  function showDebug() {
+    debugStrip.hidden = !log.debugEnabled;
+    if (log.debugEnabled) debugStrip.textContent = [`${state.mode}  ${_fps} fps`, ...log.getRecentErrors().map(e => `${e.tag}: ${e.msg}`)].join('\n');
+  }
+
+  // ── Hand tracking: libraries, seal model and MediaPipe, loaded while the start screen is up ──
+  let holistic = null;
+  let visionReadyAt = 0;
+  let modelMissing = false;
+  let visionError = null;      // why tracking can't run, or null
+  async function loadVision() {
+    await scriptsDone;
+    const missing = ['tf', 'Holistic', 'SelfieSegmentation'].filter(g => typeof window[g] === 'undefined');
+    if (missing.length) throw Object.assign(new Error(`CDN libraries missing: ${missing.join(', ')}`), { offline: true });
+    // Without the seal model seals can't fire, but the menu, Rasengan and keyboard still work.
+    const model = detector.load('../models/gesture-model.json')
+      .then(() => { document.documentElement.dataset.model = 'ready'; })
+      .catch(e => { modelMissing = true; log.warn('app', `model not loaded: ${e?.message ?? e}`); });
+    segmentation = new SelfieSegmentation({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/${f}` });
+    segmentation.setOptions({ modelSelection: 1 });
+    segmentation.onResults(r => { latestMask = r.segmentationMask; segPending = false; segFailures = 0; });
+    const h = new Holistic({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/holistic@0.5.1675471629/${f}` });
+    h.setOptions({ modelComplexity: 1, smoothLandmarks: true, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+    // MediaPipe may swallow or rethrow errors from its callback, so catch our own here.
+    h.onResults(r => { if (!standIn) try { onResults(r); } catch (err) { frameFailed('frame', err); } });
+    await h.initialize?.();
+    await model;
+    holistic = h;
+    visionReadyAt = performance.now();
+  }
+  const visionLoaded = loadVision().catch(e => {
+    visionError = e;
+    log.error('app', `tracking unavailable: ${e?.message ?? e}`);
+    if (document.body.dataset.screen === 'play' && !standIn) showVisionError();
   });
-  holistic.setOptions({
-    modelComplexity: 1,
-    smoothLandmarks: true,
-    minDetectionConfidence: 0.5,
-    minTrackingConfidence: 0.5
-  });
-  holistic.onResults(r => { try { onResults(r); } catch (err) { frameFailed('frame', err); } });
+
+  function showVisionError() {
+    camera.stop();
+    if (!visionError.offline) { showTrackingError(); return; }
+    overlay.show({ id: 'libs', tone: 'error', place: 'full', title: 'Hand tracking could not load',
+      detail: 'It comes from cdn.jsdelivr.net. Check your connection, then try again.',
+      action: 'Try again', onAction: () => location.reload(), ...KEYBOARD });
+  }
+
+  function firstFrame() {
+    tracking = true;
+    debug.clear();   // keys pressed while loading must not go off now
+    state.boot();    // BOOT → IDLE
+    if (fpsFallback) fpsFallback = new FpsFallback(CAMERA.FALLBACK, performance.now());   // models warm up from here
+    recBtn.disabled = false;
+    if (modelMissing && !standIn) {
+      overlay.show({ id: 'model', tone: 'warn', title: 'Seals can not be read',
+        detail: 'The seal model did not load. Two fingers, the ninja menu and the keyboard still work.',
+        action: 'Continue', onAction: () => overlay.hide('model') });
+    }
+  }
 
   // Test/debug hook — only under ?debug=1. Lets headless tests read live state.
   if (log.debugEnabled) {
-    window.__naruto = { state, engine, cs, fx, gc, hud, debug, Mode,
+    window.__naruto = { state, engine, cs, fx, gc, hud, debug, clip, recorder, Mode, tracking: () => tracking,
+      standIn: () => standIn,
       char: () => selectedCharacter, seq: () => engine.getSequenceState(),
       perf: () => ({ fps: _fps, dims, fallbackArmed: !!fpsFallback, fallbackPending }) };
   }
 
-  // ── Record: camera+effects canvas + HUD canvas + SFX → video file (S19) ─────
-  // The REC badge is DOM, so it never appears in the recording; demo mode hides it.
-  const recBtn   = document.getElementById('btn-record');
-  const recBadge = document.getElementById('rec-badge');
+  // ── Record: the picture, the guide and the sounds → video file (S19) ──────────
+  const recBtn  = document.getElementById('btn-record');
+  const recText = document.getElementById('rec-text');
+  const setIcon = (btn, name) => btn.querySelector('use').setAttribute('href', `#i-${name}`);
   let recTimer = 0;
   function setRecordingUI(on) {
-    recBtn.textContent = on ? '⏹ Stop' : '⏺ Record';
     recBtn.classList.toggle('recording', on);
-    recBadge.hidden = !on;
+    setIcon(recBtn, on ? 'stop' : 'record');
     clearInterval(recTimer);
-    if (on) {
-      const tick = () => {
-        const t = Math.floor(recorder.elapsedMs() / 1000);
-        recBadge.textContent = `● REC ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
-      };
-      tick(); recTimer = setInterval(tick, 500);
-    }
+    const tick = () => {
+      const s = Math.floor(recorder.elapsedMs() / 1000);
+      recText.textContent = on ? `Stop ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : 'Record';
+    };
+    tick();
+    if (on) recTimer = setInterval(tick, 500);
   }
+  recBtn.disabled = true;   // until there is a picture
   recBtn.addEventListener('click', () => {
     fx.resumeAudio();
     if (recorder.isRecording) { recorder.stop(); setRecordingUI(false); return; }
     try {
-      if (recorder.start({ layers: [canvas, hudCanvas], audio: fx.audioOutput() })) setRecordingUI(true);
+      if (recorder.start({ layers: [canvas, (c, w, h) => clip.paint(c, w, h)], audio: fx.audioOutput() })) { setRecordingUI(true); showGuide(); }
     } catch (e) {
       log.error('app', `recording failed: ${e?.message ?? e}`);
-      overlay.show({ id: 'record', tone: 'warn', title: 'Recording is not available',
+      overlay.show({ id: 'record', tone: 'warn', title: 'Recording does not work here',
         detail: `${e?.message ?? e}. Try Chrome or Edge.`, action: 'OK', onAction: () => overlay.hide('record') });
     }
   });
@@ -600,8 +610,8 @@ async function init() {
     if (!recorder.isRecording) setRecordingUI(false);   // a newer recording may already be running
     if (reason === 'error') {
       log.error('app', 'recording stopped by an encoder error');
-      overlay.show({ id: 'record', tone: 'warn', title: 'Recording stopped unexpectedly',
-        detail: 'What was captured so far has been downloaded.', action: 'OK', onAction: () => overlay.hide('record') });
+      overlay.show({ id: 'record', tone: 'warn', title: 'The recording stopped early',
+        detail: 'What was recorded until then has been downloaded.', action: 'OK', onAction: () => overlay.hide('record') });
     }
   };
   // The recording lives in memory until Stop: leaving the page would lose it, so ask first.
@@ -609,18 +619,13 @@ async function init() {
     if (recorder.isRecording) { e.preventDefault(); e.returnValue = ''; }
   });
 
-  // ── Demo mode — hides controls bar for clean screen recording ──────────────
-  const btnDemo = document.getElementById('btn-demo');
+  // ── Buttons ─────────────────────────────────────────────────────────────────
+  /** Demo mode hides the buttons for filming. */
   function toggleDemoMode() {
-    const active = document.body.classList.toggle('demo-mode');
-    hud.setDemoMode(active);
-    updateHudInset();
-    btnDemo.textContent = active ? '▶ Exit Demo [D]' : '⬜ Demo [D]';
-    log.info('app', `demo mode ${active ? 'ON' : 'OFF'}`);
+    log.info('app', `demo mode ${document.body.classList.toggle('demo-mode') ? 'ON' : 'OFF'}`);
+    armCursorHide();
   }
-  btnDemo.addEventListener('click', toggleDemoMode);
-
-  // Demo mode hides the mouse cursor once it has been still for DEMO.CURSOR_HIDE_MS.
+  // …and the mouse pointer once it has been still for DEMO.CURSOR_HIDE_MS.
   let cursorTimer = 0;
   function armCursorHide() {
     document.body.classList.remove('cursor-hidden');
@@ -630,67 +635,75 @@ async function init() {
     }
   }
   document.addEventListener('mousemove', armCursorHide);
-  btnDemo.addEventListener('click', armCursorHide);
-  document.addEventListener('keydown', e => { if (e.key === 'd' || e.key === 'D') setTimeout(armCursorHide, 0); });
 
-  // ── Fullscreen API ──────────────────────────────────────────────────────────
   const btnFS = document.getElementById('btn-fullscreen');
+  btnFS.hidden = !document.fullscreenEnabled;
   function toggleFullscreen() {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().catch(err =>
-        console.warn('[app] fullscreen request failed:', err.message));
-    } else {
-      document.exitFullscreen();
-    }
+    if (document.fullscreenElement) { document.exitFullscreen(); return; }
+    document.documentElement.requestFullscreen?.().catch(err => log.warn('app', `full screen refused: ${err.message}`));
   }
   btnFS.addEventListener('click', toggleFullscreen);
 
-  // A clicked button keeps focus, so a later Enter/Space would click it AGAIN while also
-  // driving the carousel. Drop focus after each click so keys only reach the shortcuts.
-  document.querySelector('.controls')?.addEventListener('click', e => {
-    e.target.closest?.('button')?.blur();
+  const btnSound = document.getElementById('btn-sound');
+  let soundOn = store.get('sound') !== 'off';
+  function setSound(on) {
+    soundOn = on;
+    fx.setMuted(!on);
+    btnSound.setAttribute('aria-pressed', String(on));
+    setIcon(btnSound, on ? 'sound' : 'mute');
+    store.set('sound', on ? 'on' : 'off');
+  }
+  setSound(soundOn);
+  btnSound.addEventListener('click', () => setSound(!soundOn));
+
+  const help = document.getElementById('help');
+  fillHelp(document.getElementById('help-jutsu'));
+  const openHelp = () => { if (!help.open) help.showModal(); };
+  document.getElementById('btn-help').addEventListener('click', openHelp);
+  help.addEventListener('click', e => { if (e.target === help) help.close(); });   // a click beside it
+
+  document.getElementById('btn-ninja').addEventListener('click', () => {
+    if (cs.isActive()) cs.handleKey('Escape');
+    else if (state.canOpenCarousel()) cs.handleKey('c');
+    else if (state.isJutsuActive()) pressKey('r');   // end the jutsu first; a second click opens the menu
+  });
+  document.getElementById('menu').addEventListener('click', e => {
+    const side = e.target.closest('[data-ninja]');
+    if (side) cs.choose(side.dataset.ninja); else cs.handleKey('Escape');
   });
 
-  // ── Global keyboard shortcuts ───────────────────────────────────────────────
+  // A button clicked with the mouse keeps focus, so a later Enter or Space would click it again.
+  document.querySelector('main').addEventListener('click', e => {
+    if (e.detail > 0) e.target.closest?.('button')?.blur();
+  });
+
+  // ── Keyboard ────────────────────────────────────────────────────────────────
   document.addEventListener('keydown', e => {
     // Browser shortcuts (Ctrl+R reload, Ctrl+F find, Ctrl+D bookmark) are not ours.
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    // Typing/arrowing inside the chakra <select> belongs to the select.
-    if (e.target instanceof Element && e.target.closest('select, input, textarea')) return;
-    const isArrow = e.key.startsWith('Arrow');
-    if (isArrow) e.preventDefault();   // arrows drive the carousel, never scroll the page
-    // Held keys auto-repeat: that would flicker every toggle (p, m, d, f, l). Arrows may
-    // repeat (carousel paging has its own cooldown).
+    const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (help.open) { if (key === 'h' && !e.repeat) help.close(); return; }
+    if (document.body.dataset.screen !== 'play' || document.getElementById('status-overlay').dataset.place === 'full' && overlay.current) return;
+    // Enter and Space on a focused button press that button.
+    if ((key === 'Enter' || key === ' ') && e.target instanceof Element && e.target.closest('button, a')) return;
+    const isArrow = key === 'ArrowLeft' || key === 'ArrowRight';
+    // Held keys auto-repeat, which would flicker every toggle (p, m, d, f, s).
     if (e.repeat && !isArrow) return;
-    // 'r' key: release the ACTIVE jutsu via the same reverse-fade path as the gesture (B7)
-    if (e.key === 'r' || e.key === 'R') releaseActiveJutsu();
-    // 'f' key: toggle fullscreen
-    if (e.key === 'f' || e.key === 'F') toggleFullscreen();
-    // 'd' key: toggle demo mode
-    if (e.key === 'd' || e.key === 'D') toggleDemoMode();
-    // 'b' key: cinematic letterbox bars (recorded with the HUD)
-    if (e.key === 'b' || e.key === 'B') log.info('app', `letterbox ${hud.toggleLetterbox() ? 'ON' : 'OFF'}`);
-
-    // ── Debug input keys (§G) — all go through the SAME engine path as real detection ──
-    if (Object.prototype.hasOwnProperty.call(SEAL_KEYMAP, e.key)) {
-      debug.injectSign(SEAL_KEYMAP[e.key]);
-      log.debug('debug', `inject seal ${SEAL_KEYMAP[e.key]}`);
-    }
-    if (e.key === 'k' || e.key === 'K') { debug.injectSign(12); log.debug('debug', 'inject KageBunshin(12)'); }
-    if (e.key === 'g' || e.key === 'G') { debug.pulseReleaseSign(); log.debug('debug', 'sim release sign'); }
-    if (e.key === 'p' || e.key === 'P') log.debug('debug', `sim right palm=${debug.toggleRightPalm()}`);
-    if (e.key === 'm' || e.key === 'M') log.debug('debug', `sim mouth=${debug.toggleMouthOpen()}`);
-    if (e.key === 'l' || e.key === 'L') hud.setDebugMode(log.toggleDebug(), state.mode);
-    // Carousel keyboard control, gated by state (§G):
-    //  - 'c' (open) forwarded only when the carousel MAY open (never mid-jutsu — B6)
-    //  - arrows/Enter/e forwarded only while the carousel is already open
-    const isOpenKey = e.key === 'c' || e.key === 'C';
-    if (isOpenKey) {
-      if (state.canOpenCarousel()) cs.handleKey(e.key);
-    } else if (cs.isActive()) {
-      cs.handleKey(e.key);
-    }
+    if (key === 'f') toggleFullscreen();
+    if (key === 'd') toggleDemoMode();
+    if (key === 's') setSound(!soundOn);
+    if (key === 'h') openHelp();
+    if (key === 'b') { letterbox = !letterbox; showGuide(); }
+    if (key === 'l') { log.toggleDebug(); showDebug(); }
+    // While the menu is open the keys choose a ninja; otherwise they play.
+    if (cs.isActive()) { cs.handleKey(key); return; }
+    if (key === 'c') { if (state.canOpenCarousel()) cs.handleKey('c'); return; }
+    if (isArrow) { if (state.is(Mode.IDLE)) { coach.step(key === 'ArrowRight' ? 1 : -1); showGuide(); } return; }
+    if (tracking) pressKey(key);
   });
+
+  /** The way out of every camera problem. */
+  const KEYBOARD = { second: 'Play with the keyboard', onSecond: () => beginStandIn() };
 
   // ── Camera session (after all handlers registered so UI works even on failure) ─
   // start / retry on error / auto-reconnect when frames stop / one-time 720p fallback.
@@ -698,7 +711,14 @@ async function init() {
   let starting = false;
   let cameraStartedAt = 0;
   const camera = new CameraLoop(video, {
+    getUserMedia: async want => {
+      if (standIn) return standIn.stream();
+      if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('no camera API'), { name: 'NotSupportedError' });
+      return navigator.mediaDevices.getUserMedia(want);
+    },
     onFrame: async () => {
+      if (standIn) { try { onResults({}); } catch (err) { frameFailed('frame', err); } return; }
+      if (!holistic) return;   // still loading: the page shows the plain camera picture meanwhile
       try {
         await holistic.send({ image: video });
       } catch (err) {
@@ -717,9 +737,9 @@ async function init() {
   }
 
   function showTrackingError() {
-    overlay.show({ id: 'tracking', tone: 'error', title: 'Hand tracking stopped working',
+    overlay.show({ id: 'tracking', tone: 'error', place: 'full', title: 'Hand tracking stopped working',
       detail: 'Reload the page. If it keeps happening, try Chrome or Edge with hardware acceleration on.',
-      action: 'Reload', onAction: () => location.reload() });
+      action: 'Reload', onAction: () => location.reload(), ...KEYBOARD });
   }
 
   /**
@@ -748,12 +768,8 @@ async function init() {
       const d = describeCameraError(err);
       log.error('app', `camera failed to start: ${err?.name ?? ''} ${err?.message ?? err}`);
       if (auto && d.kind !== 'denied') return false;   // keep "reconnecting", retry next tick
-      modelStatus.textContent = d.title;
-      overlay.show({ id: 'camera', tone: 'error', title: d.title, detail: d.detail,
-        action: 'Retry', onAction: () => {
-          overlay.show({ id: 'loading', title: 'Starting camera…', busy: true });
-          startCamera();
-        } });
+      overlay.show({ id: 'camera', tone: 'error', place: 'full', title: d.title, detail: d.detail,
+        ...(d.kind === 'unsupported' ? {} : { action: 'Try again', onAction: () => begin() }), ...KEYBOARD });
       return false;
     } finally {
       starting = false;
@@ -782,8 +798,8 @@ async function init() {
     // Errors that a camera restart can't fix keep their own message.
     if (starting || ['camera', 'tracking', 'fatal', 'libs'].includes(overlay.current)) return;
     // First frame never arrived (tracking can't start on this machine/browser).
-    if (cameraStartedAt && watchdog.sinceLastFrame(now) === 0 && !document.hidden &&
-        now - cameraStartedAt > CAMERA.FIRST_FRAME_MS) { showTrackingError(); return; }
+    if (cameraStartedAt && (holistic || standIn) && watchdog.sinceLastFrame(now) === 0 && !document.hidden &&
+        now - Math.max(cameraStartedAt, visionReadyAt) > CAMERA.FIRST_FRAME_MS) { showTrackingError(); return; }
     if (!watchdog.isLost(now, document.hidden)) return;
     // A live, unmuted track means the camera itself is fine: frames are only slow (heavy
     // load), so wait much longer before treating the pipeline as stalled.
@@ -795,18 +811,82 @@ async function init() {
       log.warn('app', cameraAlive ? 'tracking stalled → restarting camera'
                                   : 'camera frames stopped → reconnecting');
       overlay.show({ id: 'camera-lost', tone: 'warn', busy: true,
-        title: cameraAlive ? 'Restarting the camera…' : 'Camera disconnected',
-        detail: cameraAlive ? 'Tracking stopped responding; it should be back in a moment.'
-                            : 'Reconnecting… check the cable or close other apps using the camera.' });
+        title: cameraAlive ? 'Restarting the camera' : 'The camera is gone',
+        detail: cameraAlive ? 'Hand tracking stopped answering. It should be back in a moment.'
+                            : 'Trying to reconnect. Check the cable, or close other apps that use it.',
+        ...(cameraAlive ? {} : KEYBOARD) });
     }
     if (now - lastRetry >= CAMERA.RETRY_MS) startCamera({ auto: true });
   }, 500);
 
-  await startCamera();
+  // ── Start: pick a ninja, then the browser asks for the camera ──────────────────
+  const cameraAllowed = async () => {
+    try { return (await navigator.permissions.query({ name: 'camera' })).state === 'granted'; } catch { return false; }
+  };
+
+  /** Leave the start screen and play with the camera. */
+  async function begin() {
+    document.body.dataset.screen = 'play';
+    showGuide();
+    if (visionError) { showVisionError(); return; }
+    const allowed = await cameraAllowed();
+    overlay.show({ id: 'loading', busy: true, ...(allowed ? { title: 'Starting the camera' }
+      : { title: 'Allow the camera', detail: 'Your browser is asking now. The video stays on this computer.' }) });
+    if (!await startCamera() || standIn) return;
+    if (visionError) showVisionError();
+    else if (!tracking) overlay.show({ id: 'loading', busy: true, title: 'Loading hand tracking', detail: 'About ten seconds the first time. Try the seal meanwhile.' });
+  }
+
+  /** Play with the keyboard; a drawn figure takes the camera's place. */
+  function beginStandIn() {
+    standIn = new StandIn();
+    if (!selectedCharacter) cs.choose('naruto');
+    applyCharacter(cs.getSelectedCharacter());
+    overlay.hide();
+    fpsFallback = null;
+    document.body.dataset.screen = 'play';
+    showGuide();
+    startCamera();
+  }
+
+  document.getElementById('start').addEventListener('click', e => {
+    const side = e.target.closest('[data-start]');
+    if (side) {
+      cs.choose(side.dataset.start);
+      applyCharacter(side.dataset.start);
+      begin();
+    } else if (e.target.closest('#btn-stand-in')) beginStandIn();
+  });
+
+  hud.preload();
+  const sounds = fx.preload().catch(e => log.error('app', `sounds failed: ${e?.message ?? e}`));   // silent, but playable
+  // Someone who has been here and allowed the camera goes straight in.
+  if (selectedCharacter && await cameraAllowed() && document.body.dataset.screen === 'start') await begin();
+  await Promise.all([sounds, visionLoaded]);
+}
+
+/** The help panel: every jutsu as a row of pictures. */
+function fillHelp(box) {
+  const make = (tag, text) => { const el = document.createElement(tag); if (text) el.textContent = text; return el; };
+  const item = (pic, text, key) => {
+    const li = make('li'), img = new Image(), name = make('span', `${text} `);
+    img.src = `../assets/${pic}`; img.alt = ''; img.loading = 'lazy';
+    name.append(make('kbd', key.toUpperCase()));
+    li.append(img, name);
+    return li;
+  };
+  box.replaceChildren(...Object.values(JUTSU).map(j => {
+    const part = make('section'), list = make('ul');
+    part.className = `h-jutsu ${j.who}`;
+    list.append(...j.seals.map(id => item(SEALS[id].pic, SEALS[id].name, SEALS[id].key)));
+    if (j.cast) { const li = item(j.cast.pic, j.cast.say, j.cast.key); li.className = 'cast'; list.append(li); }
+    part.append(make('h3', `${j.name}, ${j.who === 'naruto' ? 'Naruto' : 'Sasuke'}`), list);
+    return part;
+  }));
 }
 
 init().catch(err => {
   log.error('app', `startup failed: ${err?.message ?? err}`);
-  overlay.show({ id: 'fatal', tone: 'error', title: 'Something went wrong while starting',
+  overlay.show({ id: 'fatal', tone: 'error', place: 'full', title: 'Something went wrong while starting',
     detail: String(err?.message ?? err), action: 'Reload', onAction: () => location.reload() });
 });

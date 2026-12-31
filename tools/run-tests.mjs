@@ -6,9 +6,9 @@
 //
 // Opens every app/tests/test-*.html page, reads its "N passed, M failed" line, then loads
 // /app/ with a fake camera and checks the model loads with no console errors.
-// Any failure exits 1.
+// Also checks that everything a visitor can read is in English letters. Any failure exits 1.
 import { chromium } from 'playwright';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = process.env.BASE_URL || 'http://localhost:8765';
@@ -45,6 +45,17 @@ await Promise.all(Array.from({ length: PARALLEL }, async () => {
   while (queue.length) await runPage(queue.shift());
 }));
 
+// Text on the page, in the guide and in the README stays in the Latin alphabet.
+const root = fileURLToPath(new URL('../', import.meta.url));
+for (const dir of ['', 'app', 'app/modules', 'trainer', 'trainer/modules']) {
+  let files = [];
+  try { files = readdirSync(root + dir); } catch { continue; }
+  for (const f of files.filter(f => /\.(html|js|css|md|svg)$/.test(f) && f !== 'CLAUDE.md')) {
+    const at = readFileSync(`${root}${dir}/${f}`, 'utf8').split('\n').findIndex(l => /[\u3040-\u30ff\u3400-\u9fff\uff66-\uff9f]/.test(l));
+    if (at >= 0) problems.push(`${dir}/${f}:${at + 1}: Japanese or Chinese characters`);
+  }
+}
+
 // App smoke test: fake camera, real model and CDN libraries.
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 page.on('pageerror', e => problems.push(`app: pageerror ${e.message}`));
@@ -58,10 +69,10 @@ await page.addInitScript(() => {
 });
 await page.goto(`${ROOT}/app/`);
 try {
-  await page.waitForFunction(() => document.body.innerText.includes('Model loaded'), null, { timeout: 90000 });
+  await page.waitForFunction(() => document.documentElement.dataset.model === 'ready', null, { timeout: 90000 });
   console.log('app: model loaded');
 } catch {
-  problems.push('app: "Model loaded" never appeared');
+  problems.push('app: the seal model never loaded');
 }
 
 await browser.close();

@@ -34,23 +34,27 @@ export class FpsFallback {
   }
 }
 
-/** @returns {{kind:'denied'|'missing'|'busy'|'unknown', title:string, detail:string}} */
+/** @returns {{kind:'denied'|'missing'|'busy'|'unsupported'|'unknown', title:string, detail:string}} */
 export function describeCameraError(err) {
   const name = err?.name ?? '';
   if (name === 'NotAllowedError' || name === 'SecurityError') return {
-    kind: 'denied', title: 'Camera access is blocked',
-    detail: 'Click the camera icon in the address bar, choose "Allow", then press Retry.',
+    kind: 'denied', title: 'The camera is blocked',
+    detail: 'Click the camera or settings icon in the address bar, allow the camera, then try again.',
   };
   if (name === 'NotFoundError' || name === 'OverconstrainedError') return {
     kind: 'missing', title: 'No camera found',
-    detail: 'Plug in a webcam (or enable it in system settings), then press Retry.',
+    detail: 'Plug in a webcam, or turn it on in your system settings, then try again.',
   };
   if (name === 'NotReadableError' || name === 'AbortError') return {
-    kind: 'busy', title: 'Camera is busy',
-    detail: 'Another app (Zoom, Teams, OBS…) is using it. Close that app, then press Retry.',
+    kind: 'busy', title: 'The camera is busy',
+    detail: 'Another app, such as a video call, is using it. Close that app, then try again.',
+  };
+  if (name === 'NotSupportedError') return {
+    kind: 'unsupported', title: 'No camera access here',
+    detail: 'This browser or address does not let pages use a camera. Open the page over https in Chrome, Edge, Firefox or Safari.',
   };
   return {
-    kind: 'unknown', title: 'Camera could not start',
-    detail: `${err?.message || name || 'Unknown error'}. Press Retry.`,
+    kind: 'unknown', title: 'The camera did not start',
+    detail: `${err?.message || name || 'Unknown error'}. Try again.`,
   };
 }

@@ -58,7 +58,9 @@ export default class CameraLoop {
   async _tick(gen) {
     if (gen !== this._gen) return;
     const v = this._video;
-    if (!v.paused && v.currentTime !== this._lastTime) {
+    // An unplugged camera ends its track, but the video clock can keep running on the last picture.
+    const ended = this._stream?.getVideoTracks?.()[0]?.readyState === 'ended';
+    if (!ended && !v.paused && v.currentTime !== this._lastTime) {
       this._lastTime = v.currentTime;
       try { await this._onFrame(); } catch { /* caller handles/logs its own errors */ }
     }

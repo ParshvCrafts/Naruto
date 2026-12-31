@@ -203,14 +203,16 @@ export default class Effects {
       log.warn('effects', `audio unavailable: ${e?.message ?? e}`);
     }
     if (this._audioCtx) {
-      // Master bus: a compressor keeps stacked SFX (18 clone pops) from clipping.
+      // Master bus: a compressor keeps stacked SFX (clone pops) from clipping.
       const comp = this._audioCtx.createDynamicsCompressor();
       comp.threshold.value = AUDIO.COMP_THRESHOLD_DB;
       comp.ratio.value     = AUDIO.COMP_RATIO;
       this._master = this._audioCtx.createGain();
       this._master.gain.value = AUDIO.MASTER_GAIN;
       this._master.connect(comp);
-      comp.connect(this._audioCtx.destination);
+      this._speaker = this._audioCtx.createGain();   // after the recorder's tap: a muted app still records sound
+      this._speaker.gain.value = this._muted ? 0 : 1;
+      comp.connect(this._speaker).connect(this._audioCtx.destination);
     }
     // One missing sound must not cost the others, or the app.
     if (this._audioCtx) await Promise.all([...ONE_SHOTS, ...LOOPS].map(async name => {
@@ -232,6 +234,9 @@ export default class Effects {
 
   /** Audio graph for the recorder: { ctx, node } (node = master bus), or null without audio. */
   audioOutput() { return this._audioCtx && this._master ? { ctx: this._audioCtx, node: this._master } : null; }
+
+  /** Silence the speakers. Recordings keep their sound. */
+  setMuted(on) { this._muted = on; if (this._speaker) this._speaker.gain.value = on ? 0 : 1; }
 
   /** Sharingan activation sound (Sasuke confirmed). */
   playSharingan() { this._playSound('sharingan', AUDIO.SHARINGAN_VOL); }

@@ -30,6 +30,9 @@ kbd { display: inline-block; min-width: 1.7em; padding: 0 0.4em; border: 2px sol
 .sprite { position: absolute; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 :focus-visible { outline: 3px solid #fff; outline-offset: 3px; box-shadow: 0 0 0 3px var(--ink), 0 0 0 9px var(--ink); }
+/* On slanted parts the ring follows the slant. */
+:is(.btn, .ctrl):focus-visible { outline: none; box-shadow: none; }
+:is(.btn, .ctrl):focus-visible::before { outline: 3px solid #fff; outline-offset: 4px; }
 h2, h3, .g-seal, .g-cast, .g-ready { font-family: 'Dela Gothic One', 'M PLUS 1', sans-serif; font-weight: 400; text-transform: uppercase; line-height: 1.04; }
 
 /* A slab: the box is slanted, its content is not. */
@@ -46,7 +49,7 @@ h2, h3, .g-seal, .g-cast, .g-ready { font-family: 'Dela Gothic One', 'M PLUS 1',
 
 /* ── The picture. --ar is the camera's real shape, set by app.js, so nothing is cropped or stretched. */
 main { position: absolute; inset: 0; }
-.stage { position: absolute; inset: 0; display: grid; place-items: center; }
+.stage { position: absolute; inset: 0; display: grid; place-items: center; isolation: isolate; }
 .canvas-wrap { --ar: calc(16 / 9); position: relative; width: min(100vw, 100vh * var(--ar)); height: min(100vh, 100vw / var(--ar)); background: var(--plate); }
 video, #canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 video { object-fit: contain; transform: scaleX(-1); }   /* mirrored like the canvas: this is what shows until the first tracked frame */
@@ -73,7 +76,7 @@ video { object-fit: contain; transform: scaleX(-1); }   /* mirrored like the can
 .g-pic::before, .g-pic::after { content: ''; position: absolute; z-index: -1; transform: skewX(var(--slant)); }
 .g-pic::before { inset: 0 0 0 calc(-60 * var(--u)); background: var(--main); }
 .g-pic::after { inset: calc(12 * var(--u)) calc(12 * var(--u)) calc(12 * var(--u)) calc(-60 * var(--u)); background: var(--plate); }
-.g-pic img { width: calc(276 * var(--u)); height: calc(276 * var(--u)); margin: calc(14 * var(--u)) 0 0 calc(18 * var(--u)); }
+.g-pic img { position: absolute; left: calc(18 * var(--u)); top: calc(14 * var(--u)); width: calc(276 * var(--u)); height: calc(276 * var(--u)); }
 .g-pic img.swap { animation: swap 260ms var(--out); }
 @keyframes swap { from { transform: translateX(-18%); opacity: 0; } }
 
@@ -187,12 +190,14 @@ body[data-screen='start'] :is(#hud, #controls, #menu) { visibility: hidden; }
 .so-detail { margin-top: 0.5em; max-width: 31em; }
 .so-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 32px; margin: 1.2em 0 0 6px; }
 .so-actions:not(:has(> :not([hidden]))) { display: none; }
-[data-place='band'] .so-card { left: 0; bottom: calc(40 * var(--u)); max-width: min(94vw, 640 * var(--u)); padding: calc(24 * var(--u)) calc(48 * var(--u)) calc(28 * var(--u)) calc(44 * var(--u)); }
+[data-place='band'] .so-card { left: 0; bottom: calc(40 * var(--u)); max-width: min(94vw, 780 * var(--u)); padding: calc(24 * var(--u)) calc(48 * var(--u)) calc(28 * var(--u)) calc(44 * var(--u)); }
 [data-place='full'] { background: var(--ink); overflow: hidden; }
 [data-place='full']::before { content: ''; position: absolute; top: 0; bottom: 0; left: -20%; width: 38%; background: var(--main); transform: skewX(var(--slant)); }
 [data-place='full'] .so-card { left: 27%; top: 50%; translate: 0 -50%; max-width: 64%; }
 [data-place='full'] .so-title { font-size: calc(68 * var(--u)); }
 [data-place='full'] .so-detail { margin: 1.1em 0 1.6em; font-size: max(17px, 21 * var(--u)); }
+body:has(#status-overlay[data-place='band']:not([hidden])) #hud :is(.g-steps, .g-end) { visibility: hidden; }   /* the band takes their place */
+body:has(#status-overlay[data-place='band']:not([hidden]) .so-actions > :not([hidden])) .g-hint { visibility: hidden !important; }
 .so-bar { display: none; position: absolute; left: calc(-60 * var(--u)); right: 0; bottom: 0; height: calc(8 * var(--u)); overflow: hidden; transform: skewX(var(--slant)); }
 .busy .so-bar { display: block; }
 .so-bar::before { content: ''; position: absolute; inset: 0 60% 0 0; background: var(--main); animation: run 1.5s cubic-bezier(0.6, 0, 0.4, 1) infinite; }

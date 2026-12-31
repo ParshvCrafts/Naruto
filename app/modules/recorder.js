@@ -1,10 +1,10 @@
-// recorder.js — record what the viewer sees: camera+effects canvas AND the HUD canvas
-// (banners, seal panel, carousel), plus the jutsu sound effects, to a video file.
+// recorder.js — save what the viewer sees to a video file: the camera with its effects, the
+// guide (which seal, how far, what's cast) and the jutsu sounds.
 //
-// The two canvases are separate layers on screen, so a captureStream() of one of them
-// misses the other. While recording, a rAF loop composites both into a hidden canvas and
-// that canvas is what gets encoded. Audio comes from the effects' master bus via a
-// MediaStreamAudioDestination. DOM UI (controls bar, REC badge) is never recorded.
+// The guide is part of the page, and a page can't be captured. So while recording, a loop paints
+// the picture and then the guide (clip-hud.js) into a hidden canvas, and that is what gets encoded.
+// Buttons, help and key names are left out. Audio comes from the effects' master bus via a
+// MediaStreamAudioDestination.
 //
 // Each recording is a self-contained session object: MediaRecorder's onstop fires
 // asynchronously, so a stop followed quickly by a new start must not let the old
@@ -44,9 +44,10 @@ export default class Recorder {
   elapsedMs() { return this._s ? performance.now() - this._s.startedAt : 0; }
 
   /**
-   * @param {{layers: HTMLCanvasElement[], audio?: {ctx: AudioContext, node: AudioNode}|null}} opts
-   *   layers are drawn bottom → top, scaled into a canvas fixed at the first layer's size
-   *   when recording starts (a mid-recording camera resize must not change the stream).
+   * @param {{layers: (HTMLCanvasElement|((ctx:CanvasRenderingContext2D, w:number, h:number) => void))[], audio?: {ctx: AudioContext, node: AudioNode}|null}} opts
+   *   layers go bottom → top. The first is a canvas, and its size when recording starts is the size of the
+   *   clip. A function paints straight onto the clip.
+   *   (A camera resize halfway must not change the stream.)
    * @returns {boolean} true if recording started
    * @throws if the browser can't record
    */
@@ -61,7 +62,10 @@ export default class Recorder {
     comp.height = base.height || 720;
     const cctx = comp.getContext('2d');
     const draw = () => {
-      for (const c of layers) if (c.width && c.height) cctx.drawImage(c, 0, 0, comp.width, comp.height);
+      for (const l of layers) {
+        if (typeof l === 'function') l(cctx, comp.width, comp.height);
+        else if (l.width && l.height) cctx.drawImage(l, 0, 0, comp.width, comp.height);
+      }
       s.raf = requestAnimationFrame(draw);
     };
     try {
