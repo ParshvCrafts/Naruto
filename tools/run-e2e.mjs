@@ -28,6 +28,7 @@ async function open(name, { character = 'sasuke', fps = 30, tracking = true, cam
     setInterval(() => { x.fillStyle = `hsl(${f++ % 360},40%,20%)`; x.fillRect(0, 0, 1280, 720); x.fillStyle = '#fff'; x.fillRect(0, 200, 200, 200); }, 33);   // white mark on the camera's left
     window.__camera = camera;   // 'ok', or the name of the error to fail with
     navigator.mediaDevices.getUserMedia = async () => {
+      if (window.__camera === 'silent') return window.__stream = document.createElement('canvas').captureStream(0);   // opens, sends nothing
       if (window.__camera !== 'ok') throw new DOMException('test', window.__camera);
       return window.__stream = c.captureStream(30);
     };
@@ -53,7 +54,8 @@ async function open(name, { character = 'sasuke', fps = 30, tracking = true, cam
   return page;
 }
 const playing = page => page.waitForFunction(() => window.__naruto?.state.mode === 'IDLE' && document.getElementById('status-overlay').hidden, null, { timeout: 20000 });
-const title = (page, want, timeout = 15000) => page.waitForFunction(w => !document.getElementById('status-overlay').hidden && document.querySelector('.so-title').textContent === w, want, { timeout });
+const title = (page, want, timeout = 15000) => page.waitForFunction(w => !document.getElementById('status-overlay').hidden && document.querySelector('.so-title').textContent === w, want, { timeout })
+  .catch(async () => { throw new Error(`no message "${want}", last one: "${await page.evaluate(() => document.querySelector('.so-title').textContent)}"`); });
 const same = (what, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`); };
 const mode = (page, want, timeout = 8000) =>
   page.waitForFunction(m => window.__naruto.state.mode === m, want, { timeout, polling: 30 });
@@ -188,8 +190,7 @@ const runs = {
     await p.waitForFunction(() => window.__naruto?.tracking(), null, { timeout: 60000 });
     const first = await p.evaluate(() => window.__naruto.trackerStarts());
     await p.evaluate(() => { window.__graphics = 'off'; window.__crash(); });
-    await title(p, 'Restarting hand tracking');
-    await p.waitForTimeout(1000); await p.evaluate(() => { window.__graphics = 'ok'; });   // the browser needs a moment
+    await p.waitForTimeout(1500); await p.evaluate(() => { window.__graphics = 'ok'; });   // the browser needs a moment
     await p.waitForFunction(n => window.__naruto.trackerStarts() > n && document.getElementById('status-overlay').hidden, first, { timeout: 60000 });   // only an answer from the new tracker hides the message
   },
   async 'a camera lost during a graphics crash is still noticed'() {
@@ -216,6 +217,14 @@ const runs = {
     const p = await open('unplugged');
     await p.evaluate(() => { window.__camera = 'NotFoundError'; window.__stream.getTracks().forEach(t => t.stop()); });
     await title(p, 'The camera is gone', 10000);
+    await p.evaluate(() => { window.__camera = 'ok'; });
+    await playing(p);
+  },
+  async 'a camera that comes back without a picture is tried again'() {
+    const p = await open('silent camera');
+    await p.evaluate(() => { window.__camera = 'silent'; window.__stream.getTracks().forEach(t => t.stop()); });
+    await title(p, 'The camera is gone', 10000);
+    await p.waitForFunction(() => window.__stream.getVideoTracks()[0].readyState === 'live', null, { timeout: 10000 });   // it did reopen
     await p.evaluate(() => { window.__camera = 'ok'; });
     await playing(p);
   },

@@ -6,6 +6,8 @@
 // the tracking work. It also shows a blocking alert() when the camera is denied.
 // This loop: one generation at a time, stop() really stops, errors propagate to the caller.
 
+const PLAY_WAIT_MS = 3000;
+
 export default class CameraLoop {
   /**
    * @param {HTMLVideoElement} video
@@ -39,7 +41,10 @@ export default class CameraLoop {
     if (gen !== this._gen) { stream.getTracks().forEach(t => t.stop()); return; }  // stopped meanwhile
     this._stream = stream;
     this._video.srcObject = stream;
-    try { await this._video.play(); } catch { /* muted autoplay normally succeeds; frames start when it does */ }
+    // A camera can open and send no picture (seen after a graphics crash); play() then never settles. Don't wait for it
+    // for ever: once start() is over, the caller sees that no frames come and tries again.
+    await Promise.race([Promise.resolve(this._video.play()).catch(() => {}), new Promise(r => setTimeout(r, PLAY_WAIT_MS))]);
+    if (gen !== this._gen) return;
     this._lastTime = -1;
     this._schedule(gen);
   }
