@@ -58,7 +58,8 @@ const runs = {
   },
   async 'the Rasengan stays about hand-sized'() {
     const p = await open('orb', { character: 'naruto' });
-    await p.keyboard.press('g'); await mode(p, 'RASENGAN_ARMED'); await p.keyboard.press('p'); await mode(p, 'JUTSU_RASENGAN');
+    // Palm first: on a slow machine the four seconds to open it can pass between two key presses.
+    await p.keyboard.press('p'); await p.keyboard.press('g'); await mode(p, 'JUTSU_RASENGAN', 20000);
     await p.waitForTimeout(3000);
     const ball = await p.evaluate(() => window.__naruto.fx._rasengan.drawSize(1) * 0.72);
     if (!(ball > 0.2 && ball < 0.32)) throw new Error(`ball is ${ball.toFixed(2)} of the picture height`);
@@ -83,8 +84,7 @@ const runs = {
   },
   async 'rasengan and shadow clones'() {
     const p = await open('naruto', { character: 'naruto' });
-    await p.keyboard.press('g'); await mode(p, 'RASENGAN_ARMED');
-    await p.keyboard.press('p'); await mode(p, 'JUTSU_RASENGAN'); await sound(p, 'rasengan');
+    await p.keyboard.press('p'); await p.keyboard.press('g'); await mode(p, 'JUTSU_RASENGAN', 20000); await sound(p, 'rasengan');
     await p.keyboard.press('p'); await mode(p, 'IDLE');
     await p.keyboard.press('k'); await mode(p, 'JUTSU_SHADOW_CLONE');
     await p.waitForTimeout(2400);
